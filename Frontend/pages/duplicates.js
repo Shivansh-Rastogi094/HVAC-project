@@ -277,7 +277,7 @@ window.Pages["duplicates"] = function () {
    SAVE DECISION
 ========================================= */
 
-window.saveDuplicateDecision = function(id) {
+window.saveDuplicateDecision = async function(id) {
 
     const decision =
         document.getElementById("duplicateDecision")?.value;
@@ -319,19 +319,11 @@ window.saveDuplicateDecision = function(id) {
         return;
     }
 
-    switch (decision) {
-
-        case "merge":
-            record.status = "Merged";
-            break;
-
-        case "new":
-            record.status = "Create New";
-            break;
-
-        case "skip":
-            record.status = "Skipped";
-            break;
+    try {
+        await Store.resolveDuplicate(id, decision, comments);
+    } catch (error) {
+        showDuplicateMessage(error.message || "Could not save the duplicate decision.");
+        return;
     }
 
     showDuplicateMessage(

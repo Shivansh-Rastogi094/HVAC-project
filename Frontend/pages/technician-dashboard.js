@@ -11,7 +11,8 @@ window.Pages["technician-dashboard"] = function() {
     const spec = user && user.specialization ? user.specialization : "Commercial HVAC & Refrigeration Specialist";
 
 
-    const myTickets = Store.tickets.filter(t => t.technicianId === "TECH-104" || t.technicianName.includes(techName.split(" ")[0]));
+    const firstName = techName.split(" ")[0];
+    const myTickets = Store.tickets.filter(t => t.technicianId === techId || (t.technicianName || "").includes(firstName));
     const inProgress = myTickets.filter(t => t.status === "In Progress");
     const assigned = myTickets.filter(t => t.status === "Assigned");
     const completed = myTickets.filter(t => t.status === "Resolved" || t.status === "Closed");
@@ -94,7 +95,7 @@ window.Pages["technician-dashboard"] = function() {
                             <div style="display: flex; gap: 8px;">
                                 <button class="btn" onclick="App.openTicketDetail('${t.id}')">View Details & Comments</button>
                                 ${t.status === 'Assigned' ? `
-                                    <button class="btn primary" onclick="Store.updateTicketStatus('${t.id}', 'In Progress', 'Technician ${techName} has started work on-site.'); App.showToast('Status updated to In Progress', 'success'); Router.loadCurrentPage();">Start Work</button>
+                                    <button class="btn primary" onclick="App.startTicketWork('${t.id}')">Start Work</button>
                                 ` : ''}
                                 ${t.status === 'In Progress' ? `
                                     <button class="btn primary" onclick="App.openResolveModal('${t.id}')">Submit Resolution</button>

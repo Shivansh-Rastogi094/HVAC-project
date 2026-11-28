@@ -6,7 +6,7 @@ Run the service from the repository root:
 dotnet run --project Backend/src/HvacConnect.Api
 ```
 
-The API listens on `http://localhost:5000` by default. Configure `ConnectionStrings:DefaultConnection` or `ConnectionStrings__DefaultConnection` for PostgreSQL. The frontend client reads `window.HVAC_API_URL` before `Frontend/js/api.js` loads; its default is `http://localhost:5000/api`.
+The API listens on `http://localhost:5000` by default and applies database migrations at startup. Configure `ConnectionStrings:DefaultConnection` or `ConnectionStrings__DefaultConnection` for PostgreSQL. To load demo records, run the console app's seed workflow once. The frontend client reads `window.HVAC_API_URL` before `Frontend/js/api.js` loads; its default is `http://localhost:5000/api`.
 
 ## Routes
 
@@ -19,14 +19,19 @@ The API listens on `http://localhost:5000` by default. Configure `ConnectionStri
 | GET, POST | `/api/vendors` | Vendor list and create |
 | GET | `/api/vendors/{id}` | Vendor details and checklist |
 | GET, POST | `/api/customers` | Canonical customer list and create |
+| GET | `/api/brand-accounts` | Vendor accounts linked to canonical customers |
 | GET, POST | `/api/locations` | Site list and create |
 | GET, POST | `/api/assets` | Equipment list and create |
 | GET, POST | `/api/tickets` | Ticket list and create |
 | GET | `/api/tickets/{id}` | Ticket with comments |
 | PATCH | `/api/tickets/{id}` | Update status, priority, technician assignment, or resolution notes |
 | POST | `/api/tickets/{id}/comments` | Add ticket comment |
-| GET | `/api/technicians` | Technician roster |
-| GET | `/api/imports` | Import history |
+| GET, POST | `/api/technicians` | Technician roster and create |
+| GET, POST | `/api/imports` | Import history and multipart CSV/XLSX upload with row staging |
+| PATCH | `/api/imports/{id}` | Save mapping and import stage |
+| POST | `/api/imports/{id}/commit` | Commit validated customer, location, or asset rows |
+| GET | `/api/comments` | Ticket comments |
+| GET, PATCH | `/api/onboarding` | Vendor onboarding checklist and task updates |
 | GET | `/api/duplicates` | Pending duplicate review queue |
 | POST | `/api/duplicates/{id}/decision` | Save duplicate review decision |
 | GET | `/api/audit` | Recent site history events |

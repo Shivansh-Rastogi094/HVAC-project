@@ -64,7 +64,9 @@ const ROLE_KEYS = { SuperAdmin: "superadmin", VendorAdmin: "vendoradmin", Servic
 const ROLE_LABELS = { SuperAdmin: "Super Admin", VendorAdmin: "Vendor Admin", ServiceCoordinator: "Service Coordinator", Technician: "Technician", EndUser: "End User" };
 
 function toSessionUser(user) {
-    return { ...user, roleKey: ROLE_KEYS[user.role] || "enduser", role: ROLE_LABELS[user.role] || user.role,
+    return { ...user, vendorDbId: user.vendorId, vendorId: user.vendorCode || user.vendorId,
+        employeeId: user.employeeCode || user.employeeId, specialization: user.specialisation || user.specialization,
+        roleKey: ROLE_KEYS[user.role] || "enduser", role: ROLE_LABELS[user.role] || user.role,
         avatar: (user.name || "U").split(" ").map(x => x[0]).join("").slice(0, 2).toUpperCase(),
         workspace: user.vendorName || user.customerName || "Registered Client Facility" };
 }
@@ -86,7 +88,11 @@ const Auth = {
 
     async refreshSession() {
         const current = this.getCurrentUser();
-        if (!current || !window.HvacApi || !current.id) return current;
+        if (!window.HvacApi) return current;
+        if (!current || !current.id) {
+            this.clearSession();
+            return null;
+        }
         try {
             const profile = await window.HvacApi.me(current.id);
             const updated = toSessionUser(profile);

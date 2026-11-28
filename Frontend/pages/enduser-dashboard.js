@@ -6,10 +6,11 @@ window.Pages = window.Pages || {};
 window.Pages["enduser-dashboard"] = function() {
     const user = Auth.getCurrentUser();
     const customerName = user && user.roleKey === "enduser" ? user.workspace : "Apex Retail Group";
-
-    const mySites = Store.locations.filter(l => l.customerName.includes("Apex"));
-    const myAssets = Store.assets.filter(a => a.locationName.includes("Apex"));
-    const myTickets = Store.tickets.filter(t => t.customerName.includes("Apex"));
+    const customer = Store.customers.find(c => c.dbId === user?.customerId || c.name === customerName);
+    const mySites = Store.locations.filter(l => customer ? l.customerId === customer.id : l.customerName === customerName);
+    const siteIds = new Set(mySites.map(l => l.id));
+    const myAssets = Store.assets.filter(a => siteIds.has(a.siteId));
+    const myTickets = Store.tickets.filter(t => customer ? t.customerId === customer.id : t.customerName === customerName);
     const activeRequests = myTickets.filter(t => t.status !== "Closed");
 
     const kpiItems = [

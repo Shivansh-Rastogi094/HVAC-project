@@ -173,7 +173,10 @@ function openCreateLocationModal() {
 
                         <div class="form-group">
                             <label>Customer Name *</label>
-                            <input id="customerName" type="text">
+                            <select id="customerName">
+                                <option value="">Select Customer</option>
+                                ${Store.customers.map(c => `<option value="${escapeLocationHtml(c.name)}">${escapeLocationHtml(c.name)} (${escapeLocationHtml(c.id)})</option>`).join("")}
+                            </select>
                         </div>
 
 
@@ -207,9 +210,7 @@ function openCreateLocationModal() {
 
                             <select id="vendorName">
                                 <option value="">Select Vendor</option>
-                                <option>Pacific Climate Services</option>
-                                <option>Northwest Cooling Group</option>
-                                <option>Desert Air Systems</option>
+                                ${Store.vendors.map(v => `<option>${escapeLocationHtml(v.name)}</option>`).join("")}
                             </select>
                         </div>
 
@@ -340,7 +341,7 @@ function openEndUserCreateLocationModal(user) {
     modal.style.display = "flex";
 }
 
-function saveEndUserLocation() {
+async function saveEndUserLocation() {
     const user = Auth.getCurrentUser();
     if (!user || user.roleKey !== "enduser") {
         App.showToast("Only end users can add locations from this page.", "error");
@@ -365,34 +366,25 @@ function saveEndUserLocation() {
     }
 
     const customer = Store.customers.find(c =>
-        c.name === user.workspace ||
+        c.dbId === user.customerId || c.name === user.workspace ||
         c.primaryContact === user.name ||
         c.email.toLowerCase() === (user.email || "").toLowerCase());
     const customerName = customer ? customer.name : (user.workspace || user.name);
-    const location = {
-        id: `LOC-${Date.now()}`,
-        name,
-        customerId: customer ? customer.id : null,
-        customerName,
-        vendorId: null,
-        vendorName: "Pending assignment",
-        city: `${city}, ${state}`,
-        address: `${addressLine}, ${city}, ${state} ${postalCode}`,
-        timezone: "America/Los_Angeles",
-        operatingHours: value("userLocationHours") || "Not provided",
-        accessNotes: value("userLocationNotes") || "No access notes provided.",
-        assetCount: 0,
-        status: "Pending Review"
-    };
-
-    Store.locations.unshift(location);
+    try {
+        if (!customer) throw new Error("Your account is not linked to a customer record.");
+        await Store.createLocation({ name, customerId: customer.id, addressLine, city, state, postalCode,
+            timezone: "America/Los_Angeles", operatingHours: value("userLocationHours"), accessNotes: value("userLocationNotes") });
+    } catch (error) {
+        App.showToast(error.message || "Could not add location.", "error");
+        return;
+    }
     closeModal();
     App.showToast("Location added successfully.", "success");
     if (!App.refreshPagination("locations", getVisibleLocations(user))) Router.loadCurrentPage();
 }
 
 
-function saveLocation() {
+async function saveLocation() {
 
 
     const locationName =
@@ -506,30 +498,16 @@ function saveLocation() {
     }
 
 
-    const location = {
-        id: "LOC-" + Date.now(),
-        name: locationName,
-        customerName,
-        address,
-        city,
-        state,
-        postalCode,
-        vendorName,
-        operatingHours,
-        accessNotes:
-            document.getElementById("accessNotes").value,
-        assetCount: 0,
-        status: "Active"
-    };
-
-
-    console.log("Location Payload:", location);
-
-
-    alert("Location Created Successfully");
-
-
+    try {
+        await Store.createLocation({ name: locationName, customerName, addressLine: address, city, state, postalCode,
+            vendorName, operatingHours, accessNotes: document.getElementById("accessNotes").value });
+    } catch (error) {
+        App.showToast(error.message || "Could not create location.", "error");
+        return;
+    }
+    App.showToast("Location created successfully.", "success");
     closeModal();
+    Router.loadCurrentPage();
 }
 
 

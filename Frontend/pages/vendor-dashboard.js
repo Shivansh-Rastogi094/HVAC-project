@@ -5,12 +5,14 @@ window.Pages = window.Pages || {};
 
 window.Pages["vendor-dashboard"] = function() {
     const user = Auth.getCurrentUser();
-    const vendorName = user && user.vendorId ? "Pacific Climate Services" : "Pacific Climate Services";
+    const vendorId = user?.vendorId || "";
+    const vendorName = user?.vendorName || "Vendor Workspace";
+    const vendorTickets = Store.tickets.filter(t => t.vendorId === vendorId);
 
-    const openTickets = Store.tickets.filter(t => t.status === "Open" || t.status === "In Progress" || t.status === "Assigned");
-    const breached = Store.tickets.filter(t => t.slaState === "Breached");
-    const atRisk = Store.tickets.filter(t => t.slaState === "At Risk");
-    const completed = Store.tickets.filter(t => t.status === "Resolved" || t.status === "Closed");
+    const openTickets = vendorTickets.filter(t => t.status === "Open" || t.status === "In Progress" || t.status === "Assigned");
+    const breached = vendorTickets.filter(t => t.slaState === "Breached");
+    const atRisk = vendorTickets.filter(t => t.slaState === "At Risk");
+    const completed = vendorTickets.filter(t => t.status === "Resolved" || t.status === "Closed");
 
     const kpiItems = [
         ["Active Tickets", openTickets.length, `Under ${vendorName}`, "▤"],
@@ -19,7 +21,7 @@ window.Pages["vendor-dashboard"] = function() {
         ["Resolved / Closed", completed.length, "Current billing cycle", "✓"]
     ];
 
-    const urgentTicketRows = Store.tickets
+    const urgentTicketRows = vendorTickets
         .filter(t => t.slaState === "Breached" || t.slaState === "At Risk" || t.priority === "Critical")
         .map(t => [
             `<b>${t.id}</b>`,
@@ -31,7 +33,7 @@ window.Pages["vendor-dashboard"] = function() {
         ]);
 
     const technicianRows = Store.technicians
-        .filter(tech => tech.vendorId === "PCS-001")
+        .filter(tech => tech.vendorId === vendorId)
         .map(tech => [
             `<b>${tech.name}</b><br><small style="color:#64748b">${tech.id}</small>`,
             tech.specialization,
@@ -70,7 +72,7 @@ window.Pages["vendor-dashboard"] = function() {
                     <a href="#" onclick="App.navigate('customers'); return false;">View Customers</a>
                 </div>
                 <div class="list">
-                    ${Store.locations.filter(l => l.vendorId === 'PCS-001').map(l => `
+                    ${Store.locations.filter(l => l.vendorId === vendorId).map(l => `
                         <div class="list-row">
                             <div>
                                 <b>${l.name}</b>

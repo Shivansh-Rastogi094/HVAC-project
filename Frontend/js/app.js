@@ -95,6 +95,11 @@ window.App = (function () {
   function openCreateAssetModal() {
 
     const modal = document.getElementById('modalContainer');
+    const siteOptions = Store.locations.map(site => {
+      const id = String(site.id).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const name = String(site.name).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      return `<option value="${id}">${id} · ${name}</option>`;
+    }).join("");
 
     modal.innerHTML = `
       <div class="modal-overlay">
@@ -165,9 +170,10 @@ window.App = (function () {
 
               <div class="form-group">
                 <label>Site ID *</label>
-                <input type="text"
-                       id="siteId"
-                       placeholder="LOC-00812">
+                <select id="siteId">
+                  <option value="">Select Site</option>
+                  ${siteOptions}
+                </select>
               </div>
 
               <div class="form-group">
@@ -371,7 +377,7 @@ function setupPaginationControls() {
 
 
 /** Temporary Save Function */
-function saveAsset() {
+async function saveAsset() {
 
 
   const saveBtn = document.querySelector(
@@ -497,7 +503,13 @@ if (warrantyDate <= installDate) {
 
     console.log('Equipment Payload:', asset);
 
-    Store.assets.push(asset);
+    try {
+      await Store.createAsset(asset);
+    } catch (error) {
+      App.showToast(error.message || 'Could not create equipment asset', 'error');
+      if (saveBtn) saveBtn.disabled = false;
+      return;
+    }
 
     App.showToast('Equipment added successfully', 'success');
     App.closeModal();
@@ -944,7 +956,7 @@ function openResolveModal(ticketId) {
 }
 
 
-function saveResolution(ticketId) {
+async function saveResolution(ticketId) {
   const remarksElement = document.getElementById('resolutionRemarks');
   const errorElement = document.getElementById('resolutionError');
 
@@ -972,7 +984,7 @@ function saveResolution(ticketId) {
   remarksElement.style.border = '1px solid #cbd5e1';
 
 
-  const ticket = Store.updateTicketStatus(
+  const ticket = await Store.updateTicketStatus(
       ticketId,
       'Resolved',
       'Technician submitted resolution notes.',
@@ -1443,54 +1455,21 @@ function saveResolution(ticketId) {
 
 
   /*save ticket asset*/
-  function saveTicket() {
+  async function saveTicket() {
 
 
     const assetId = document.getElementById("ticketAsset").value;
-     asset = Store.assets.find(a => a.id === assetId);
+    const asset = Store.assets.find(a => a.id === assetId);
 
 
-    const ticket = {
-    id: "TKT-" + (2404 + Store.tickets.length + 1),
-
-    title: document.getElementById("ticketTitle").value,
-
-    customerId: "CUST-00128",
-    customerName: "Apex Retail Group",
-
-    siteId: asset?.siteId || "",
-    locationName: asset?.locationName || "",
-
-    assetId: asset?.id || "",
-    assetName: asset
-        ? `${asset.manufacturer} ${asset.model}`
-        : "",
-
-    vendorId: "PCS-001",
-    vendorName: "Pacific Climate Services",
-
-    priority: document.getElementById("ticketPriority").value,
-
-    slaState: "Within SLA",
-    slaDueText: "Within 4h Target",
-
-    status: "Open",
-
-    technicianId: "",
-    technicianName: "Unassigned",
-
-    raisedBy: "End User",
-
-    createdAt: new Date().toLocaleString(),
-
-    description: document.getElementById("ticketDescription").value,
-
-    resolutionNotes: ""
-};
-
-Store.tickets.unshift(ticket);
-
-alert(`Ticket ${ticket.id} Created Successfully`);
+    if (!asset) { App.showToast("Select a registered asset.", "error"); return; }
+    try {
+      await Store.createTicket({ assetId, title: document.getElementById("ticketTitle").value.trim(),
+        priority: document.getElementById("ticketPriority").value, description: document.getElementById("ticketDescription").value.trim() });
+    } catch (error) {
+      App.showToast(error.message || "Could not create ticket.", "error");
+      return;
+    }
 
 closeModal();
 if (!refreshPagination("tickets", Store.tickets)) Router.loadCurrentPage();
@@ -1501,6 +1480,15 @@ if (!refreshPagination("tickets", Store.tickets)) Router.loadCurrentPage();
     const user = await Auth.refreshSession();
     if (!user) {
       window.location.replace('index.html');
+      return;
+    }
+
+    try {
+      Store.currentUser = user;
+      await Store.loadFromApi();
+    } catch (error) {
+      const content = document.getElementById('pageContent');
+      if (content) content.innerHTML = `<div class="card" style="padding:24px"><h2>Could not load HVAC Connect data</h2><p>${String(error.message || error).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}</p><p>Check that the API is running and reachable at ${HvacApi.baseUrl}.</p></div>`;
       return;
     }
 
@@ -1535,7 +1523,42 @@ if (!refreshPagination("tickets", Store.tickets)) Router.loadCurrentPage();
     setupPaginationControls();
     Router.loadCurrentPage();
   }
-function openAssetDetail(assetId) {
+  async function handleSaveStatusUpdate(ticketId) {
+    const status = document.getElementById("updateStatusSelect")?.value;
+    const message = document.getElementById("updateStatusMsg")?.value.trim() || "";
+    try {
+      await Store.updateTicketStatus(ticketId, status, message);
+      showToast("Ticket status updated.", "success");
+      Router.loadCurrentPage();
+    } catch (error) {
+      showToast(error.message || "Could not update ticket.", "error");
+    }
+  }
+
+  async function startTicketWork(ticketId) {
+    try {
+      await Store.updateTicketStatus(ticketId, "In Progress", "Technician started work.");
+      showToast("Status updated to In Progress.", "success");
+      Router.loadCurrentPage();
+    } catch (error) {
+      showToast(error.message || "Could not start ticket work.", "error");
+    }
+  }
+
+  async function handleAddComment(ticketId) {
+    const text = document.getElementById("newCommentText")?.value.trim();
+    const internal = Boolean(document.getElementById("commentInternalCheck")?.checked);
+    if (!text) { showToast("Enter a comment before posting.", "error"); return; }
+    try {
+      await Store.addTicketComment(ticketId, text, internal);
+      await Store.loadFromApi();
+      Router.loadCurrentPage();
+    } catch (error) {
+      showToast(error.message || "Could not post comment.", "error");
+    }
+  }
+
+  function openAssetDetail(assetId) {
 
 
     const asset = Store.assets.find(a => a.id === assetId);
@@ -1563,6 +1586,9 @@ return {
     showToast,
     toast: showToast,
     saveResolution,
+    handleSaveStatusUpdate,
+    startTicketWork,
+    handleAddComment,
     openResolveModal,
     openTicketDetail,
     openAssetDetail,

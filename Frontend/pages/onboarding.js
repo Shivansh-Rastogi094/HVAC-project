@@ -273,7 +273,7 @@
        PHASE 1 CHECKLIST
     ===================================================== */
 
-    function updatePhase1Task(
+    async function updatePhase1Task(
         taskIndex,
         completed
     ) {
@@ -330,6 +330,14 @@
         } else {
             task.by = "";
             task.completedAt = null;
+        }
+
+        try {
+            await HvacApi.updateOnboarding(task.dbId, { isCompleted: task.completed, completedByUserId: Auth.getCurrentUser()?.id || null });
+            await Store.loadFromApi();
+        } catch (error) {
+            showToast(error.message || "Could not update checklist item", "error");
+            return;
         }
 
         /*
@@ -493,7 +501,7 @@
     }
 
 
-    function approvePhase1Cutover() {
+    async function approvePhase1Cutover() {
         const vendor = getVendor();
 
         const phase1Tasks =
@@ -550,6 +558,14 @@
         vendor.phase2Approved = false;
         vendor.fullyUnified = false;
 
+        try {
+            await HvacApi.updateVendor(vendor.dbId, { status: null, onboardingPhase: "Phase2_Planning", cutoverDate: null });
+            await Store.loadFromApi();
+        } catch (error) {
+            showToast(error.message || "Could not approve cutover", "error");
+            return;
+        }
+
         closeOnboardingModal();
 
         /*
@@ -567,7 +583,7 @@
        PHASE 2 INLINE CHECKLIST
     ===================================================== */
 
-    function updatePhase2Task(
+    async function updatePhase2Task(
         taskIndex,
         completed
     ) {
@@ -633,6 +649,14 @@
             task.completedAt = null;
         }
 
+        try {
+            await HvacApi.updateOnboarding(task.dbId, { isCompleted: task.completed, completedByUserId: Auth.getCurrentUser()?.id || null });
+            await Store.loadFromApi();
+        } catch (error) {
+            showToast(error.message || "Could not update checklist item", "error");
+            return;
+        }
+
         const phase2Tasks =
             getPhaseTasks("Phase 2");
 
@@ -672,7 +696,7 @@
     }
 
 
-    function completePhase2Cutover() {
+    async function completePhase2Cutover() {
         const vendor = getVendor();
 
         const phase2Tasks =
@@ -751,6 +775,14 @@
 
         vendor.fullyUnifiedAt =
             new Date().toISOString();
+
+        try {
+            await HvacApi.updateVendor(vendor.dbId, { status: "Active", onboardingPhase: "Completed", cutoverDate: null });
+            await Store.loadFromApi();
+        } catch (error) {
+            showToast(error.message || "Could not complete cutover", "error");
+            return;
+        }
 
         /*
          * Immediately display the Fully Unified state.

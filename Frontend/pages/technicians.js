@@ -315,9 +315,7 @@ function openCreateTechnicianModal() {
                             <label>Vendor *</label>
                             <select id="techVendor" required>
                                 <option value="">Select Vendor</option>
-                                <option>Pacific Climate Services</option>
-                                <option>Northwest Cooling Group</option>
-                                <option>Desert Air Systems</option>
+                                ${Store.vendors.map(v => `<option>${v.name.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</option>`).join("")}
                             </select>
                         </div>
 
@@ -365,7 +363,7 @@ function openCreateTechnicianModal() {
 
 //   Save Technician
 
-function saveTechnician(event) {
+async function saveTechnician(event) {
     if (event) event.preventDefault();
 
     const form = document.getElementById("techForm");
@@ -417,24 +415,14 @@ function saveTechnician(event) {
         return;
     }
 
-    const technician = {
-        id: "TECH" + Date.now(),
-        name,
-        email,
-        phone,
-        password: passwordInput.value,
-        vendorName: vendorInput.value,
-        specialization: specializationInput.value,
-        status: "Active",
-        activeTickets: 0
-    };
-
-    console.log("Technician Payload:", technician);
-
-
-    alert("Technician Created Successfully");
-
-
+    try {
+        await Store.createTechnician({ name, email, phone, password: passwordInput.value,
+            vendorName: vendorInput.value, specialization: specializationInput.value });
+    } catch (error) {
+        App.showToast(error.message || "Could not create technician.", "error");
+        return;
+    }
+    App.showToast("Technician created successfully.", "success");
     closeModal();
 }
 //Expose Functions Globally

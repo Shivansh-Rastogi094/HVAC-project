@@ -142,7 +142,7 @@ function openCreateVendorModal() {
     modal.style.display = "flex";
 }
 
-function saveNewVendor() {
+async function saveNewVendor() {
     const name = document.getElementById("vendorName").value.trim();
     const region = document.getElementById("vendorRegion").value.trim();
     const contactName = document.getElementById("vendorContact").value.trim();
@@ -158,16 +158,12 @@ function saveNewVendor() {
     }
 
     const contact = [contactName, contactEmail].filter(Boolean).join(" · ") || "Not provided";
-    Store.vendors.unshift({
-        id: `VND-${Date.now()}`,
-        name,
-        region,
-        status: "Pending Onboarding",
-        phase: "Discovery",
-        progress: "0%",
-        contact,
-        sitesCount
-    });
+    try {
+        await Store.createVendor({ name, region, contactName, contactEmail });
+    } catch (error) {
+        App.showToast(error.message || "Could not register vendor.", "error");
+        return;
+    }
 
     App.closeModal();
     App.showToast("Vendor registered successfully.", "success");

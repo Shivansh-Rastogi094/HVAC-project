@@ -10,7 +10,10 @@ window.ImportWizardState = window.ImportWizardState || {
     entity: "Customers",
     batchDescription: "",
     fileName: "",
-    fileSize: 0
+    fileSize: 0,
+    importJobId: null,
+    headers: [],
+    sample: {}
 };
 
 /**
@@ -622,7 +625,7 @@ window.Pages["imports"] = function () {
                         <input
                             type="file"
                             id="importFileInput"
-                            accept=".csv,.xlsx,.xls"
+                            accept=".csv,.xlsx"
                             style="padding: 10px;"
                             onchange="
                                 ImportWizardActions.handleFileChange(this)
@@ -638,7 +641,7 @@ window.Pages["imports"] = function () {
                             "
                         >
                             Max 10 MB per upload.
-                            Supported formats: CSV, XLSX and XLS.
+                            Supported formats: CSV and XLSX.
                         </small>
 
                         <small
@@ -737,43 +740,25 @@ window.Pages["columnMapping"] = function () {
             }
         ).length;
 
-    var mappingRows = [
-        [
-            "Client_Legal_Name",
-            "Apex Retail Group LLC",
-            "Customer Name",
-            '<span class="badge red">Required</span>',
-            "Strip trailing LLC/Inc"
-        ],
-        [
-            "Legacy_Account_No",
-            "A-104",
-            "Brand Account Number",
-            '<span class="badge red">Required</span>',
-            "Exact preserve"
-        ],
-        [
-            "Contact_Email",
-            "m.ellis@apex.example",
-            "Primary Email",
-            '<span class="badge blue">Optional</span>',
-            "Lowercase validate"
-        ],
-        [
-            "Service_Address",
-            "450 Market Street, San Jose, CA",
-            "Site Address Line",
-            '<span class="badge red">Required</span>',
-            "Postal code extract"
-        ],
-        [
-            "Legacy_Key_ID",
-            "PCS-104",
-            "Source System Identifier",
-            '<span class="badge blue">Optional</span>',
-            "Provenance stamp"
-        ]
-    ];
+    var canonicalFields = {
+        Customers: [["customerName", "Customer Name"], ["localAccountNumber", "Local Account Number"], ["primaryContactEmail", "Contact Email"], ["primaryContactPhone", "Contact Phone"], ["billingAddress", "Billing Address"]],
+        Locations: [["siteName", "Site Name"], ["addressLine", "Address"], ["city", "City"], ["state", "State"], ["postalCode", "Postal Code"], ["customerName", "Customer Name"]],
+        Assets: [["assetTag", "Asset Tag"], ["category", "Category"], ["manufacturer", "Manufacturer"], ["modelNumber", "Model"], ["serialNumber", "Serial Number"], ["siteCode", "Site Code"]],
+        Contracts: [["contractNumber", "Contract Number"], ["customerName", "Customer Name"], ["startDate", "Start Date"], ["endDate", "End Date"]]
+    }[window.ImportWizardState.entity] || [];
+    var mappingRows = (window.ImportWizardState.headers || []).map(function (header) {
+        var normalized = header.toLowerCase().replace(/[^a-z]/g, "");
+        var inferred = canonicalFields.find(function (field) {
+            var key = field[0].toLowerCase();
+            return normalized.includes(key.replace(/([a-z])([A-Z])/g, "$1$2").toLowerCase()) ||
+                normalized.includes(field[1].toLowerCase().replace(/[^a-z]/g, ""));
+        });
+        var selected = window.ImportWizardState.mapping?.[header] || inferred?.[0] || "";
+        var options = '<option value="">Do not map</option>' + canonicalFields.map(function (field) {
+            return '<option value="' + escapeImportHtml(field[0]) + '" ' + (selected === field[0] ? "selected" : "") + '>' + escapeImportHtml(field[1]) + '</option>';
+        }).join("");
+        return [escapeImportHtml(header), escapeImportHtml(window.ImportWizardState.sample?.[header] || ""), '<select data-import-source="' + escapeImportHtml(header) + '">' + options + '</select>', "Map if present", "Preserve source value"];
+    });
 
     return `
         ${getImportTabs(pendingDuplicateCount)}
@@ -865,8 +850,7 @@ window.Pages["columnMapping"] = function () {
                 "
             >
                 <small style="color: #64748b;">
-                    5 fields mapped correctly ·
-                    0 unmapped required fields
+                    ${window.ImportWizardState.headers.length} source columns detected · assign canonical fields before validation.
                 </small>
 
                 <div
@@ -930,30 +914,17 @@ window.Pages["previewValidation"] = function () {
             }
         ).length;
 
+    var summary = window.ImportWizardState.validationSummary || {};
     var summaryRows = [
-        ["Total Records", "1,250"],
-        ["Valid Records", "1,220"],
-        ["Warnings", "20"],
-        ["Errors", "10"]
+        ["Total Records", String(summary.totalRows || 0)],
+        ["Valid Records", String(summary.validRows || 0)],
+        ["Warnings", String(summary.warningRows || 0)],
+        ["Errors", String(summary.errorRows || 0)]
     ];
 
-    var issueRows = [
-        [
-            "12",
-            "Customer Name",
-            "Required field missing"
-        ],
-        [
-            "27",
-            "Service Address",
-            "Invalid address format"
-        ],
-        [
-            "45",
-            "Email",
-            "Invalid email format"
-        ]
-    ];
+    var issueRows = (summary.issues || []).map(function (issue) {
+        return [escapeImportHtml(issue.rowNumber), escapeImportHtml(issue.field), escapeImportHtml(issue.message)];
+    });
 
     return `
         ${getImportTabs(pendingDuplicateCount)}
@@ -1060,6 +1031,15 @@ window.Pages["previewValidation"] = function () {
                 <button
                     type="button"
                     class="btn primary"
+                    onclick="ImportWizardActions.commitImport()"
+                    ${!summary.totalRows || summary.errorRows ? "disabled" : ""}
+                >
+                    Commit Valid Records
+                </button>
+
+                <button
+                    type="button"
+                    class="btn primary"
                     onclick="
                         App.navigate('duplicates')
                     "
@@ -1116,8 +1096,7 @@ window.ImportWizardActions = {
         var maximumFileSize = 10 * 1024 * 1024;
         var allowedExtensions = [
             "csv",
-            "xlsx",
-            "xls"
+            "xlsx"
         ];
 
         var fileNameParts =
@@ -1132,7 +1111,7 @@ window.ImportWizardActions = {
             showImportMessage(
                 '"' +
                 selectedFile.name +
-                '" is not supported. Select a CSV, XLSX, or XLS file.',
+                '" is not supported. Select a CSV or XLSX file.',
                 "error"
             );
 
@@ -1192,7 +1171,7 @@ window.ImportWizardActions = {
     /**
      * Validate stage 1 and open column mapping.
      */
-    uploadAndParse: function () {
+    uploadAndParse: async function () {
         hideImportMessage();
         clearImportFieldErrors();
 
@@ -1254,7 +1233,7 @@ window.ImportWizardActions = {
             fileInput.files.length === 0
         ) {
             showImportMessage(
-                "Select a CSV, XLSX, or XLS file before continuing.",
+                "Select a CSV or XLSX file before continuing.",
                 "error"
             );
 
@@ -1273,8 +1252,7 @@ window.ImportWizardActions = {
 
         var allowedExtensions = [
             "csv",
-            "xlsx",
-            "xls"
+            "xlsx"
         ];
 
         var fileNameParts =
@@ -1293,7 +1271,7 @@ window.ImportWizardActions = {
             showImportMessage(
                 '"' +
                 selectedFile.name +
-                '" is not supported. Select a CSV, XLSX, or XLS file.',
+                '" is not supported. Select a CSV or XLSX file.',
                 "error"
             );
 
@@ -1328,8 +1306,28 @@ window.ImportWizardActions = {
             return;
         }
 
-        window.ImportWizardState.vendorId =
-            vendorSelect.value;
+        const vendor = Store.vendors.find(v => String(v.id) === String(vendorSelect.value));
+        const user = Auth.getCurrentUser();
+        if (!vendor || !user?.id) {
+            showImportMessage("The selected vendor or signed-in user is unavailable.", "error");
+            return;
+        }
+        const form = new FormData();
+        form.append("vendorId", vendor.dbId);
+        form.append("entityType", entitySelect.value);
+        form.append("batchDescription", batchDescriptionInput ? batchDescriptionInput.value.trim() : "");
+        form.append("uploadedByUserId", user.id);
+        form.append("file", selectedFile, selectedFile.name);
+        let uploaded;
+        try {
+            uploaded = await HvacApi.uploadImport(form);
+            await Store.loadFromApi();
+        } catch (error) {
+            showImportMessage(error.message || "Could not upload and parse this file.", "error");
+            return;
+        }
+
+        window.ImportWizardState.vendorId = vendor.id;
 
         window.ImportWizardState.entity =
             entitySelect.value;
@@ -1344,11 +1342,13 @@ window.ImportWizardActions = {
 
         window.ImportWizardState.fileSize =
             selectedFile.size;
+        window.ImportWizardState.importJobId = uploaded.id;
+        window.ImportWizardState.importJobCode = uploaded.jobCode;
+        window.ImportWizardState.headers = uploaded.headers || [];
+        window.ImportWizardState.sample = uploaded.sample || {};
 
         showImportMessage(
-            '"' +
-            selectedFile.name +
-            '" was parsed successfully. Opening column mapping.',
+            '"' + selectedFile.name + '" was parsed and staged as ' + uploaded.jobCode + '. Opening column mapping.',
             "success"
         );
 
@@ -1365,8 +1365,25 @@ window.ImportWizardActions = {
     /**
      * Save the current mapping.
      */
-    saveMapping: function () {
+    saveMapping: async function () {
         hideImportMessage();
+
+        const mapping = {};
+        document.querySelectorAll("[data-import-source]").forEach(function (select) {
+            if (select.value) mapping[select.dataset.importSource] = select.value;
+        });
+
+        try {
+            await HvacApi.updateImport(window.ImportWizardState.importJobId, {
+                status: "Mapped",
+                mappingConfigJson: JSON.stringify({ entity: window.ImportWizardState.entity, fields: mapping })
+            });
+            window.ImportWizardState.mapping = mapping;
+            await Store.loadFromApi();
+        } catch (error) {
+            showImportMessage(error.message || "Could not save the mapping.", "error");
+            return;
+        }
 
         showImportMessage(
             "The column mapping template was saved successfully.",
@@ -1377,8 +1394,16 @@ window.ImportWizardActions = {
     /**
      * Run field validation and open stage 3.
      */
-    runValidation: function () {
+    runValidation: async function () {
         hideImportMessage();
+
+        try {
+            window.ImportWizardState.validationSummary = await HvacApi.updateImport(window.ImportWizardState.importJobId, { status: "Validated" });
+            await Store.loadFromApi();
+        } catch (error) {
+            showImportMessage(error.message || "Could not validate the import.", "error");
+            return;
+        }
 
         showImportMessage(
             "Field validation completed. Opening the validation summary.",
@@ -1393,5 +1418,17 @@ window.ImportWizardActions = {
             },
             600
         );
+    },
+
+    commitImport: async function () {
+        hideImportMessage();
+        try {
+            const result = await HvacApi.commitImport(window.ImportWizardState.importJobId);
+            await Store.loadFromApi();
+            showImportMessage(result.recordsCreated + " records committed from " + result.jobCode + ".", "success");
+            window.setTimeout(function () { navigateImportPage("imports"); }, 900);
+        } catch (error) {
+            showImportMessage(error.message || "Could not commit this import.", "error");
+        }
     }
 };

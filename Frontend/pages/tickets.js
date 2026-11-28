@@ -270,7 +270,7 @@ function openManageTicketModal(ticketId) {
 //    SAVE CHANGES
 
 
-function saveTicketChanges(ticketId) {
+async function saveTicketChanges(ticketId) {
 
 
     const ticket = Store.tickets.find(
@@ -281,9 +281,16 @@ function saveTicketChanges(ticketId) {
     if (!ticket) return;
 
 
-    ticket.priority = document.getElementById("priority").value;
-    ticket.slaState = document.getElementById("slaState").value;
-    ticket.status = document.getElementById("ticketStatus").value;
+    try {
+        await Store.updateTicketRecord(ticketId, {
+            priority: document.getElementById("priority").value,
+            slaState: document.getElementById("slaState").value,
+            status: document.getElementById("ticketStatus").value
+        });
+    } catch (error) {
+        App.showToast(error.message || "Could not update ticket.", "error");
+        return;
+    }
 
     closeModal();
     App.showToast("Ticket updated successfully.", "success");

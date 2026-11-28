@@ -352,7 +352,159 @@ const Store = {
 
     /* --- MUTATION METHODS --- */
 
-    addTicket(ticket) {
+    async loadFromApi() {
+        if (!window.HvacApi) return;
+        const [vendors, customers, brandAccounts, locations, assets, technicians, tickets, comments, imports, duplicates, audit, onboarding] = await Promise.all([
+            HvacApi.vendors(), HvacApi.customers(), HvacApi.brandAccounts(), HvacApi.locations(), HvacApi.assets(), HvacApi.technicians(),
+            HvacApi.tickets(), HvacApi.comments(), HvacApi.imports(), HvacApi.duplicates(), HvacApi.audit(), HvacApi.onboarding()
+        ]);
+        const pretty = value => String(value || "").replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ");
+        const dateText = value => value ? new Date(value).toLocaleString() : "";
+        const vendorById = new Map(vendors.map(v => [v.id, v]));
+        const customerById = new Map(customers.map(c => [c.id, c]));
+        const locationById = new Map(locations.map(x => [x.id, x]));
+        const assetById = new Map(assets.map(x => [x.id, x]));
+        const userById = new Map(technicians.map(x => [x.id, x]));
+
+        this.vendors = vendors.map(v => {
+            const phaseMap = { Phase1_Coexist: "Phase 1 · Coexist", Phase2_Planning: "Phase 2 Cutover Planning",
+                Phase2_Cutover: "Phase 2 Cutover Planning", Completed: "Fully Unified" };
+            const phase = phaseMap[v.onboardingPhase] || pretty(v.onboardingPhase);
+            const phase2 = v.onboardingPhase.startsWith("Phase2");
+            const completed = v.onboardingPhase === "Completed";
+            return { dbId: v.id, id: v.vendorCode, name: v.brandName, region: v.region,
+                status: completed ? "Fully Unified Vendor" : phase2 ? "Phase 2" : pretty(v.status), phase, progress: "0%",
+                phase1Approved: phase2 || completed, phase2Approved: completed, fullyUnified: completed,
+                contact: [v.primaryContactName, v.primaryContactEmail].filter(Boolean).join(" ( ") + (v.primaryContactEmail ? ")" : ""), sitesCount: 0 };
+        });
+        this.customers = customers.map(c => ({ dbId: c.id, id: c.canonicalCode, name: c.customerName, type: pretty(c.customerType),
+            primaryContact: c.primaryContactName || "", email: c.primaryContactEmail || "", phone: c.primaryContactPhone || "",
+            address: c.billingAddress || "", accountsCount: 0, status: pretty(c.status) }));
+        this.brandAccounts = brandAccounts.map(a => ({ dbId: a.id, canonicalId: a.canonicalCode,
+            vendorId: a.vendorCode, vendorName: a.vendorName, localAccountNo: a.localAccountNumber, status: a.accountStatus }));
+        this.customers.forEach(c => c.accountsCount = this.brandAccounts.filter(a => a.canonicalId === c.id).length);
+        this.locations = locations.map(s => ({ dbId: s.id, id: s.siteCode, name: s.siteName, customerId: customerById.get(s.canonicalCustomerId)?.canonicalCode || "",
+            customerName: s.customerName, vendorId: vendorById.get(s.primaryVendorId)?.vendorCode || "", vendorName: s.vendorName || "Pending assignment",
+            city: [s.city, s.state].filter(Boolean).join(", "), address: [s.addressLine, s.city, s.state, s.postalCode].filter(Boolean).join(", "),
+            timezone: s.timeZone || "", operatingHours: s.operatingHours || "Not provided", accessNotes: s.accessInstructions || "No access notes provided.",
+            assetCount: 0, status: s.isActive ? "Active" : "Inactive" }));
+        const locCodeById = new Map(this.locations.map(s => [s.dbId, s.id]));
+        this.assets = assets.map(a => ({ dbId: a.id, id: a.assetTag, category: ({ RooftopUnit: "Rooftop Unit", WalkInCoolerFreezer: "Walk-in Cooler/Freezer", RefrigerationRack: "Refrigeration Rack" })[a.category] || pretty(a.category),
+            categoryCode: a.assetTag.split("-")[0], manufacturer: a.manufacturer, model: a.modelNumber || "", serial: a.serialNumber || "",
+            siteId: locCodeById.get(a.siteLocationId) || "", locationName: a.locationName, refrigerant: a.refrigerantType || "",
+            installDate: a.installDate || "", warrantyEnd: a.warrantyEndDate || "", status: pretty(a.status) }));
+        this.technicians = technicians.map(t => ({ dbId: t.id, id: t.employeeCode || `USER-${t.id}`, name: `${t.firstName} ${t.lastName}`.trim(), email: t.email,
+            vendorId: vendorById.get(t.vendorId)?.vendorCode || "", vendorName: t.vendorName || "", specialization: t.specialisation || "",
+            activeTickets: 0, status: t.isActive ? "Active" : "Inactive", availability: pretty(t.availabilityStatus), phone: t.phoneNumber || "" }));
+        const techById = new Map(technicians.map(t => [t.id, t]));
+        this.tickets = tickets.map(t => {
+            const tech = techById.get(t.assignedTechnicianId);
+            return { dbId: t.id, id: t.ticketNumber, title: t.title, customerId: customerById.get(t.canonicalCustomerId)?.canonicalCode || "",
+                customerName: t.customerName, siteId: t.siteCode, locationName: t.locationName, assetId: t.assetTag,
+                assetName: assetById.get(t.assetEquipmentId)?.manufacturer + " " + (assetById.get(t.assetEquipmentId)?.modelNumber || ""),
+                vendorId: vendorById.get(t.vendorId)?.vendorCode || "", vendorName: t.vendorName || "", priority: pretty(t.priority),
+                slaState: ({ WithinSLA: "Within SLA" })[t.slaState] || pretty(t.slaState), slaDueText: t.targetResolutionAt ? dateText(t.targetResolutionAt) : "",
+                status: ({ InProgress: "In Progress" })[t.status] || pretty(t.status), technicianId: tech?.employeeCode || "", technicianDbId: t.assignedTechnicianId,
+                technicianName: t.technicianName || "Unassigned", raisedBy: t.raisedBy || "", raisedByUserId: t.raisedByUserId,
+                createdAt: dateText(t.createdAt), description: t.description || "", resolutionNotes: t.resolutionNotes || "", targetResolutionAt: t.targetResolutionAt,
+                comments: [] };
+        });
+        this.ticketComments = comments.map(c => ({ ...c, ticketId: c.ticketId, time: dateText(c.time) }));
+        for (const ticket of this.tickets) ticket.comments = this.ticketComments.filter(c => c.ticketId === ticket.id);
+        this.technicians.forEach(t => t.activeTickets = this.tickets.filter(x => x.technicianId === t.id && !["Resolved", "Closed"].includes(x.status)).length);
+        this.locations.forEach(s => s.assetCount = this.assets.filter(a => a.siteId === s.id).length);
+        this.vendors.forEach(v => v.sitesCount = this.locations.filter(s => s.vendorId === v.id).length);
+        this.locationHistory = audit.map(a => ({ id: a.id, siteId: locCodeById.get(a.siteLocationId) || a.siteLocationId,
+            date: dateText(a.effectiveDate), title: pretty(a.changeType), detail: a.reasonNotes || "Site record updated", type: a.changeType }));
+        this.importJobs = imports.map(j => ({ dbId: j.id, id: j.jobCode, vendor: j.vendorName, entity: pretty(j.entityType), fileName: j.originalFileName || "", uploaded: dateText(j.createdAt), status: pretty(j.status), rows: String(j.totalRows), errors: String(j.errorRows) }));
+        this.duplicateCandidates = duplicates.map(d => ({ dbId: d.id, id: d.duplicateCode, entityType: pretty(d.entityType), candidateName: d.candidateName,
+            existingName: d.existingCustomer, candidateSource: vendorById.get(d.candidateVendorId)?.brandName || "", existingSource: "Canonical customer registry",
+            candidateAccountNo: d.accountNumber || "", existingAccountNo: "", candidateEmail: d.email || "", candidateAddress: d.address || "",
+            confidenceScore: d.confidenceScore, confidenceLevel: pretty(d.confidenceLevel), matchReason: d.matchReason, importJob: "", status: pretty(d.decision) }));
+        this.auditLogs = audit.map(a => ({ dbId: a.id, time: dateText(a.effectiveDate), actor: a.changedByUserId || "System", action: pretty(a.changeType),
+            entity: `Location ${locCodeById.get(a.siteLocationId) || a.siteLocationId}`, scope: "Group-wide", outcome: "Success" }));
+        this.onboardingChecklists = onboarding.map(c => ({ dbId: c.id, id: c.id, vendorId: vendorById.get(c.vendorId)?.vendorCode || c.vendorCode,
+            phase: c.phase, task: c.taskDescription, completed: c.isCompleted, by: c.completedByUserId || null }));
+        for (const vendor of this.vendors) {
+            const tasks = this.onboardingChecklists.filter(x => x.vendorId === vendor.id);
+            vendor.progress = tasks.length ? Math.round(tasks.filter(x => x.completed).length / tasks.length * 100) + "%" : "0%";
+        }
+        this.repairHistory = this.tickets.filter(t => ["Resolved", "Closed"].includes(t.status)).map(t => ({ id: t.id, assetId: t.assetId, ticketId: t.id,
+            serviceDate: t.createdAt, serviceType: "Service", title: t.title, status: t.status, priority: t.priority,
+            technicianId: t.technicianId, technicianName: t.technicianName, vendorId: t.vendorId, vendorName: t.vendorName,
+            findings: t.description, actionTaken: t.resolutionNotes, resolutionNotes: t.resolutionNotes }));
+        this.apiReady = true;
+    },
+
+    async createVendor(input) {
+        const code = `WEB-${Date.now().toString().slice(-8)}`;
+        await HvacApi.create("vendors", { vendorCode: code, brandName: input.name, region: input.region,
+            primaryContactName: input.contactName || null, primaryContactEmail: input.contactEmail || null, primaryContactPhone: null });
+        await this.loadFromApi();
+    },
+
+    async createTechnician(input) {
+        const vendor = this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName);
+        if (!vendor) throw new Error("Select a registered vendor.");
+        const names = input.name.trim().split(/\s+/, 2);
+        await HvacApi.createTechnician({ firstName: names[0], lastName: names[1] || "", email: input.email,
+            password: input.password, phoneNumber: input.phone, vendorId: vendor.dbId, specialisation: input.specialization });
+        await this.loadFromApi();
+    },
+
+    async createLocation(input) {
+        const customer = this.customers.find(x => x.id === input.customerId || x.name === input.customerName);
+        if (!customer) throw new Error("Select a customer that exists in the customer registry.");
+        const vendor = this.vendors.find(x => x.id === input.vendorId || x.name === input.vendorName);
+        const code = `LOC-${Date.now().toString().slice(-8)}`;
+        await HvacApi.create("locations", { siteCode: code, canonicalCustomerId: customer.dbId, primaryVendorId: vendor?.dbId || null,
+            siteName: input.name, addressLine: input.addressLine || input.address || "", city: input.city, state: input.state,
+            postalCode: input.postalCode, siteContactName: input.siteContactName || null, siteContactPhone: input.siteContactPhone || null,
+            accessInstructions: input.accessNotes || null, timeZone: input.timezone || "America/New_York", operatingHours: input.operatingHours || null });
+        await this.loadFromApi();
+    },
+
+    async createAsset(input) {
+        const site = this.locations.find(x => x.id === input.siteId);
+        if (!site) throw new Error("Select a location that exists in the site registry.");
+        const categories = { "Rooftop Unit": "RooftopUnit", "Chiller": "Chiller", "Boiler": "Boiler",
+            "Walk-in Cooler": "WalkInCoolerFreezer", "Walk-in Cooler/Freezer": "WalkInCoolerFreezer",
+            "Refrigeration Rack": "RefrigerationRack", "Air Handling Unit": "RooftopUnit" };
+        const status = ({ "Maintenance Due": "ServiceReview", "Out Of Service": "Decommissioned", Inactive: "Decommissioned" })[input.status] || input.status;
+        await HvacApi.create("assets", { assetTag: input.id, siteLocationId: site.dbId, category: categories[input.category] || input.category,
+            manufacturer: input.manufacturer, modelNumber: input.model || null, serialNumber: input.serial || null,
+            refrigerantType: input.refrigerant || null, installDate: input.installDate || null, warrantyEndDate: input.warrantyEnd || null, status });
+        await this.loadFromApi();
+    },
+
+    async createTicket(input) {
+        const asset = this.assets.find(x => x.id === input.assetId);
+        if (!asset) throw new Error("Select an asset from the registry.");
+        const site = this.locations.find(x => x.id === asset.siteId);
+        const customer = this.customers.find(x => x.id === site?.customerId);
+        const vendor = this.vendors.find(x => x.id === site?.vendorId);
+        if (!site || !customer) throw new Error("The selected asset must belong to a registered customer location.");
+        const nextNumber = Math.max(2399, ...this.tickets.map(t => Number(String(t.id).replace(/\D/g, "")) || 0)) + 1;
+        const user = Auth.getCurrentUser();
+        await HvacApi.create("tickets", { ticketNumber: `TKT-${nextNumber}`, canonicalCustomerId: customer.dbId,
+            siteLocationId: site.dbId, assetEquipmentId: asset.dbId, vendorId: vendor?.dbId || null,
+            title: input.title, description: input.description || null, priority: input.priority, raisedByUserId: user?.id || null });
+        await this.loadFromApi();
+    },
+
+    async updateTicketRecord(ticketId, changes) {
+        const ticket = this.tickets.find(t => t.id === ticketId);
+        if (!ticket?.dbId) throw new Error("Ticket could not be found.");
+        const status = changes.status && ({ "In Progress": "InProgress" })[changes.status] || changes.status;
+        const slaState = changes.slaState && ({ "Within SLA": "WithinSLA", "At Risk": "AtRisk" })[changes.slaState] || changes.slaState;
+        await HvacApi.updateTicket(ticket.dbId, { status: status || null, priority: changes.priority || null,
+            slaState: slaState || null, assignedTechnicianId: null, resolutionNotes: changes.resolutionNotes ?? null });
+        await this.loadFromApi();
+        return this.tickets.find(t => t.id === ticketId) || null;
+    },
+
+    async addTicket(ticket) {
+        if (window.HvacApi) { await this.createTicket(ticket); return this.tickets[0] || null; }
         const nextId = "TKT-" + (2412 + this.tickets.length);
         const newTicket = {
             id: nextId,
@@ -369,9 +521,18 @@ const Store = {
         return newTicket;
     },
 
-    updateTicketStatus(ticketId, newStatus, message = "", workNotes = "") {
+    async updateTicketStatus(ticketId, newStatus, message = "", workNotes = "") {
         const ticket = this.tickets.find(t => t.id === ticketId);
         if (ticket) {
+            if (window.HvacApi && ticket.dbId) {
+                const statuses = { "In Progress": "InProgress" };
+                const sla = newStatus === "Resolved" || newStatus === "Closed" ? "WithinSLA" : null;
+                await HvacApi.updateTicket(ticket.dbId, { status: statuses[newStatus] || newStatus, priority: null,
+                    slaState: sla, assignedTechnicianId: null, resolutionNotes: workNotes || (newStatus === "Resolved" ? ticket.resolutionNotes : null) });
+                if (message) await this.addTicketComment(ticketId, message, false);
+                await this.loadFromApi();
+                return this.tickets.find(t => t.id === ticketId) || null;
+            }
             ticket.status = newStatus;
             if (newStatus === "Resolved" || newStatus === "Closed") {
                 ticket.slaState = "Within SLA";
@@ -389,7 +550,7 @@ const Store = {
         return null;
     },
 
-    addTicketComment(ticketId, text, isInternal = false) {
+    async addTicketComment(ticketId, text, isInternal = false) {
         const user = window.Auth ? window.Auth.getCurrentUser() : null;
         const author = user ? user.name : "System User";
         const role = user ? user.role : "Coordinator";
@@ -402,13 +563,26 @@ const Store = {
             text,
             isInternal
         };
+        const record = this.tickets.find(t => t.id === ticketId);
+        if (window.HvacApi && record?.dbId && user?.id) {
+            const saved = await HvacApi.addComment(record.dbId, { authorUserId: user.id, commentText: text, isInternalOnly: isInternal });
+            comment.id = saved.id;
+        }
         this.ticketComments.push(comment);
         return comment;
     },
 
-    resolveDuplicate(candidateId, decision, notes = "") {
+    async resolveDuplicate(candidateId, decision, notes = "") {
         const candidate = this.duplicateCandidates.find(d => d.id === candidateId);
         if (!candidate) return false;
+
+        if (window.HvacApi && candidate.dbId) {
+            const user = Auth.getCurrentUser();
+            const decisionMap = { link: "LinkedToCustomer", merge: "LinkedToCustomer", separate: "KeepSeparate", new: "KeepSeparate", skip: "Skipped", defer: "Deferred" };
+            await HvacApi.decideDuplicate(candidate.dbId, { decision: decisionMap[decision] || "Deferred", notes, userId: user?.id || null });
+            await this.loadFromApi();
+            return true;
+        }
 
         candidate.status = decision === "link" ? "Linked to Customer" : decision === "separate" ? "Kept Separate" : "Deferred";
         
