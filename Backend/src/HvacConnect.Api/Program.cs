@@ -77,10 +77,61 @@ app.MapGet("/api/locations",async(HvacDbContext db)=>Results.Ok(await db.SiteLoc
 app.MapPost("/api/locations",async(LocationInput x,HvacDbContext db)=>{var s=new SiteLocation {SiteCode=x.SiteCode,CanonicalCustomerId=x.CanonicalCustomerId,PrimaryVendorId=x.PrimaryVendorId,SiteName=x.SiteName,AddressLine=x.AddressLine,City=x.City,State=x.State,PostalCode=x.PostalCode,TimeZone=x.TimeZone ?? "America/New_York",OperatingHours=x.OperatingHours,SiteContactName=x.SiteContactName,SiteContactPhone=x.SiteContactPhone,AccessInstructions=x.AccessInstructions}; db.SiteLocations.Add(s); await db.SaveChangesAsync(); return Results.Created($"/api/locations/{s.Id}",s);});
 app.MapGet("/api/assets",async(HvacDbContext db)=>Results.Ok(await db.AssetEquipment.Include(x=>x.SiteLocation).ThenInclude(x=>x!.Customer).Select(x=>new {x.Id,x.AssetTag,x.Category,x.Manufacturer,x.ModelNumber,x.SerialNumber,x.RefrigerantType,x.Status,x.SiteLocationId,locationName=x.SiteLocation!.SiteName,customerName=x.SiteLocation.Customer!.CustomerName,x.InstallDate,x.WarrantyEndDate}).ToListAsync()));
 app.MapPost("/api/assets",async(AssetInput x,HvacDbContext db)=>{var a=new AssetEquipment {AssetTag=x.AssetTag,SiteLocationId=x.SiteLocationId,Category=x.Category,Manufacturer=x.Manufacturer,ModelNumber=x.ModelNumber,SerialNumber=x.SerialNumber,RefrigerantType=x.RefrigerantType,InstallDate=x.InstallDate,WarrantyEndDate=x.WarrantyEndDate,Status=x.Status ?? AssetStatus.Active}; db.AssetEquipment.Add(a); await db.SaveChangesAsync(); return Results.Created($"/api/assets/{a.Id}",a);});
-app.MapGet("/api/tickets",async(HvacDbContext db)=>Results.Ok(await db.ServiceTickets.Include(x=>x.Customer).Include(x=>x.SiteLocation).Include(x=>x.Asset).Include(x=>x.Vendor).Include(x=>x.AssignedTechnician).Include(x=>x.RaisedByUser).OrderByDescending(x=>x.CreatedAt).Select(x=>new {x.Id,x.TicketNumber,x.Title,x.Description,x.Priority,x.Status,x.SLAState,x.CanonicalCustomerId,customerName=x.Customer!.CustomerName,customerCode=x.Customer.CanonicalCode,x.SiteLocationId,siteCode=x.SiteLocation!.SiteCode,locationName=x.SiteLocation.SiteName,x.AssetEquipmentId,assetTag=x.Asset!.AssetTag,x.VendorId,vendorCode=x.Vendor==null?null:x.Vendor.VendorCode,vendorName=x.Vendor==null?null:x.Vendor.BrandName,x.RaisedByUserId,raisedBy=x.RaisedByUser==null?null:x.RaisedByUser.FirstName+" "+x.RaisedByUser.LastName,x.AssignedTechnicianId,technicianName=x.AssignedTechnician==null?null:x.AssignedTechnician.FirstName+" "+x.AssignedTechnician.LastName,x.TargetResolutionAt,x.CreatedAt}).ToListAsync()));
+app.MapGet("/api/tickets", async (int? ownerCoordinatorId, int? assignedTechnicianId, int? vendorId, bool? unclaimedOnly, TicketStatus? status, HvacDbContext db) => {
+    var query = db.ServiceTickets.AsQueryable();
+    if (ownerCoordinatorId.HasValue) query = query.Where(t => t.OwnerCoordinatorId == ownerCoordinatorId);
+    if (assignedTechnicianId.HasValue) query = query.Where(t => t.AssignedTechnicianId == assignedTechnicianId);
+    if (vendorId.HasValue) query = query.Where(t => t.VendorId == vendorId);
+    if (unclaimedOnly == true) query = query.Where(t => t.OwnerCoordinatorId == null && t.Status != TicketStatus.Closed);
+    if (status.HasValue) query = query.Where(t => t.Status == status);
+    return Results.Ok(await query.Include(x=>x.Customer).Include(x=>x.SiteLocation).Include(x=>x.Asset).Include(x=>x.Vendor).Include(x=>x.AssignedTechnician).Include(x=>x.RaisedByUser).OrderByDescending(x=>x.CreatedAt).Select(x=>new {x.Id,x.TicketNumber,x.Title,x.Description,x.Priority,x.Status,x.SLAState,x.CanonicalCustomerId,customerName=x.Customer!.CustomerName,customerCode=x.Customer.CanonicalCode,x.SiteLocationId,siteCode=x.SiteLocation!.SiteCode,locationName=x.SiteLocation.SiteName,x.AssetEquipmentId,assetTag=x.Asset!.AssetTag,x.VendorId,vendorCode=x.Vendor==null?null:x.Vendor.VendorCode,vendorName=x.Vendor==null?null:x.Vendor.BrandName,x.RaisedByUserId,raisedBy=x.RaisedByUser==null?null:x.RaisedByUser.FirstName+" "+x.RaisedByUser.LastName,x.AssignedTechnicianId,technicianName=x.AssignedTechnician==null?null:x.AssignedTechnician.FirstName+" "+x.AssignedTechnician.LastName,x.OwnerCoordinatorId,ownerCoordinator=x.OwnerCoordinator==null?null:x.OwnerCoordinator.FirstName+" "+x.OwnerCoordinator.LastName,x.ClaimedAt,x.AssignedByUserId,x.AssignedAt,x.TargetResolutionAt,x.CreatedAt}).ToListAsync());
+});
 app.MapGet("/api/tickets/{id:int}",async(int id,HvacDbContext db)=>{var t=await db.ServiceTickets.Include(x=>x.Comments).ThenInclude(x=>x.AuthorUser).FirstOrDefaultAsync(x=>x.Id==id); return t is null?Results.NotFound():Results.Ok(new {t.Id,t.TicketNumber,t.Title,t.Description,t.Priority,t.Status,t.SLAState,t.ResolutionNotes,comments=t.Comments.OrderBy(c=>c.CreatedAt).Select(c=>new {c.Id,c.TicketId,author=c.AuthorUser!.FirstName+" "+c.AuthorUser.LastName,role=c.AuthorUser.Role.ToString(),text=c.CommentText,isInternal=c.IsInternalOnly,time=c.CreatedAt})});});
 app.MapPost("/api/tickets",async(TicketInput x,HvacDbContext db)=>{var t=new ServiceTicket {TicketNumber=x.TicketNumber,CanonicalCustomerId=x.CanonicalCustomerId,SiteLocationId=x.SiteLocationId,AssetEquipmentId=x.AssetEquipmentId,VendorId=x.VendorId,Title=x.Title,Description=x.Description,Priority=x.Priority,RaisedByUserId=x.RaisedByUserId}; db.ServiceTickets.Add(t); await db.SaveChangesAsync(); return Results.Created($"/api/tickets/{t.Id}",t);});
 app.MapPatch("/api/tickets/{id:int}",async(int id,TicketUpdate x,HvacDbContext db)=>{var t=await db.ServiceTickets.FindAsync(id); if(t is null)return Results.NotFound(); if(x.Status.HasValue){t.Status=x.Status.Value;if(x.Status==TicketStatus.Resolved)t.ResolvedAt=DateTime.UtcNow;if(x.Status==TicketStatus.Closed)t.ClosedAt=DateTime.UtcNow;} if(x.Priority.HasValue)t.Priority=x.Priority.Value; if(x.SLAState.HasValue)t.SLAState=x.SLAState.Value; if(x.AssignedTechnicianId.HasValue){t.AssignedTechnicianId=x.AssignedTechnicianId;t.AssignedAt=DateTime.UtcNow;} if(x.ResolutionNotes is not null)t.ResolutionNotes=x.ResolutionNotes; t.UpdatedAt=DateTime.UtcNow; await db.SaveChangesAsync(); return Results.Ok(t);});
+app.MapPost("/api/tickets/{id:int}/claim", async (int id, TicketClaimInput input, HvacDbContext db) => {
+    var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.CoordinatorId && u.IsActive &&
+        (u.Role == UserRole.ServiceCoordinator || u.Role == UserRole.SuperAdmin));
+    if (actor is null) return Results.BadRequest(new { message = "An active service coordinator or super admin is required." });
+    var ticketExists = await db.ServiceTickets.AnyAsync(t => t.Id == id);
+    if (!ticketExists) return Results.NotFound();
+    var now = DateTime.UtcNow;
+    await using var transaction = await db.Database.BeginTransactionAsync();
+    var affected = await db.ServiceTickets.Where(t => t.Id == id && t.OwnerCoordinatorId == null && t.Status != TicketStatus.Closed)
+        .ExecuteUpdateAsync(update => update.SetProperty(t => t.OwnerCoordinatorId, actor.Id)
+            .SetProperty(t => t.ClaimedAt, now).SetProperty(t => t.UpdatedAt, now));
+    if (affected == 0) return Results.Conflict(new { message = "Ticket is already claimed or closed." });
+    db.TicketComments.Add(new TicketComment { TicketId = id, AuthorUserId = actor.Id, CommentType = CommentType.Assignment,
+        CommentText = $"Ticket claimed by coordinator {actor.FirstName} {actor.LastName}." });
+    await db.SaveChangesAsync();
+    await transaction.CommitAsync();
+    return Results.Ok(new { ticketId = id, ownerCoordinatorId = actor.Id, claimedAt = now });
+});
+app.MapPost("/api/tickets/{id:int}/takeover", async (int id, TicketTakeoverInput input, HvacDbContext db) => {
+    var reason = input.Reason?.Trim() ?? "";
+    if (reason.Length < 5 || reason.Length > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["Takeover reason must be between 5 and 500 characters."] });
+    var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.CoordinatorId && u.IsActive && u.Role == UserRole.ServiceCoordinator);
+    if (actor is null) return Results.BadRequest(new { message = "An active service coordinator is required." });
+    var ticket = await db.ServiceTickets.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
+    if (ticket is null) return Results.NotFound();
+    if (ticket.Status == TicketStatus.Closed) return Results.Conflict(new { message = "Closed tickets cannot be taken over." });
+    if (!ticket.OwnerCoordinatorId.HasValue) return Results.Conflict(new { message = "Unclaimed tickets must be claimed from the dispatch queue." });
+    if (ticket.OwnerCoordinatorId == actor.Id) return Results.Conflict(new { message = "You already own this ticket." });
+    var previousOwner = ticket.OwnerCoordinatorId.HasValue
+        ? await db.Users.Where(u => u.Id == ticket.OwnerCoordinatorId).Select(u => u.FirstName + " " + u.LastName).FirstOrDefaultAsync() : null;
+    var now = DateTime.UtcNow;
+    await using var transaction = await db.Database.BeginTransactionAsync();
+    var affected = await db.ServiceTickets.Where(t => t.Id == id && t.OwnerCoordinatorId == ticket.OwnerCoordinatorId && t.Status != TicketStatus.Closed)
+        .ExecuteUpdateAsync(update => update.SetProperty(t => t.OwnerCoordinatorId, actor.Id)
+            .SetProperty(t => t.ClaimedAt, now).SetProperty(t => t.UpdatedAt, now));
+    if (affected == 0) return Results.Conflict(new { message = "Ticket ownership changed; reload and try again." });
+    db.TicketComments.Add(new TicketComment { TicketId = id, AuthorUserId = actor.Id, CommentType = CommentType.Assignment,
+        CommentText = $"Ticket taken over from {previousOwner ?? "unassigned queue"} by {actor.FirstName} {actor.LastName}. Reason: {reason}" });
+    await db.SaveChangesAsync();
+    await transaction.CommitAsync();
+    return Results.Ok(new { ticketId = id, ownerCoordinatorId = actor.Id, claimedAt = now });
+});
 app.MapPost("/api/tickets/{id:int}/comments",async(int id,CommentInput x,HvacDbContext db)=>{if(!await db.ServiceTickets.AnyAsync(t=>t.Id==id))return Results.NotFound(); var c=new TicketComment {TicketId=id,AuthorUserId=x.AuthorUserId,CommentText=x.CommentText,IsInternalOnly=x.IsInternalOnly}; db.TicketComments.Add(c); await db.SaveChangesAsync(); return Results.Created($"/api/tickets/{id}/comments/{c.Id}",c);});
 app.MapGet("/api/comments",async(HvacDbContext db)=>Results.Ok(await db.TicketComments.Include(x=>x.AuthorUser).Include(x=>x.Ticket).OrderBy(x=>x.CreatedAt).Select(x=>new {x.Id,ticketId=x.Ticket!.TicketNumber,author=x.AuthorUser!.FirstName+" "+x.AuthorUser.LastName,role=x.AuthorUser.Role.ToString(),time=x.CreatedAt,text=x.CommentText,isInternal=x.IsInternalOnly}).ToListAsync()));
 app.MapGet("/api/technicians", async (int? vendorId, HvacDbContext db) => {
@@ -293,6 +344,8 @@ record LocationInput(string SiteCode,int CanonicalCustomerId,int? PrimaryVendorI
 record AssetInput(string AssetTag,int SiteLocationId,AssetCategory Category,string Manufacturer,string? ModelNumber,string? SerialNumber,string? RefrigerantType,DateOnly? InstallDate,DateOnly? WarrantyEndDate,AssetStatus? Status);
 record TicketInput(string TicketNumber,int CanonicalCustomerId,int SiteLocationId,int AssetEquipmentId,int? VendorId,string Title,string? Description,TicketPriority Priority,int? RaisedByUserId);
 record TicketUpdate(TicketStatus? Status,TicketPriority? Priority,SLAState? SLAState,int? AssignedTechnicianId,string? ResolutionNotes);
+record TicketClaimInput(int CoordinatorId);
+record TicketTakeoverInput(int CoordinatorId,string? Reason);
 record CommentInput(int AuthorUserId,string CommentText,bool IsInternalOnly);
 record DuplicateDecisionInput(DuplicateDecision Decision,string? Notes,int? UserId);
 record VendorUpdate(VendorStatus? Status,OnboardingPhase? OnboardingPhase,DateOnly? CutoverDate);

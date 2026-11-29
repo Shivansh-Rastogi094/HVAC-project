@@ -22,9 +22,12 @@ The API listens on `http://localhost:5000` by default and applies database migra
 | GET | `/api/brand-accounts` | Vendor accounts linked to canonical customers |
 | GET, POST | `/api/locations` | Site list and create |
 | GET, POST | `/api/assets` | Equipment list and create |
-| GET, POST | `/api/tickets` | Ticket list and create |
+| GET | `/api/tickets` | Ticket list; filters: ownerCoordinatorId, assignedTechnicianId, vendorId, unclaimedOnly, status |
+| POST | `/api/tickets` | Create ticket |
 | GET | `/api/tickets/{id}` | Ticket with comments |
 | PATCH | `/api/tickets/{id}` | Update status, priority, technician assignment, or resolution notes |
+| POST | `/api/tickets/{id}/claim` | Atomically claim an unowned, open dispatch ticket; body: `{ "coordinatorId": 12 }` |
+| POST | `/api/tickets/{id}/takeover` | Transfer ticket ownership with a required 5–500 character reason; body: `{ "coordinatorId": 12, "reason": "..." }` |
 | POST | `/api/tickets/{id}/comments` | Add ticket comment |
 | GET | `/api/technicians?vendorId={id}` | Technician roster, optionally filtered by vendor |
 | POST | `/api/technicians` | Create technician; accepts firstName, lastName, email, password, phoneNumber, vendorId, specialisation, and optional employeeCode |

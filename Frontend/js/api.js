@@ -23,7 +23,11 @@
         dashboard: () => request("/dashboard/summary"),
         vendors: () => request("/vendors"), customers: () => request("/customers"), brandAccounts: () => request("/brand-accounts"),
         locations: () => request("/locations"), assets: () => request("/assets"),
-        tickets: () => request("/tickets"), comments: () => request("/comments"),
+        tickets: filters => {
+            const query = new URLSearchParams(Object.entries(filters || {}).filter(([, value]) => value !== null && value !== undefined && value !== ""));
+            const serialized = query.toString();
+            return request("/tickets" + (serialized ? `?${serialized}` : ""));
+        }, comments: () => request("/comments"),
         technicians: vendorId => request("/technicians" + (vendorId ? `?vendorId=${encodeURIComponent(vendorId)}` : "")),
         coordinators: vendorId => request("/coordinators" + (vendorId ? `?vendorId=${encodeURIComponent(vendorId)}` : "")),
         imports: () => request("/imports"), duplicates: () => request("/duplicates"), audit: () => request("/audit"), onboarding: () => request("/onboarding"),
@@ -32,6 +36,8 @@
         updateImport: (id, payload) => request(`/imports/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
         commitImport: id => request(`/imports/${id}/commit`, { method: "POST", body: JSON.stringify({}) }),
         updateTicket: (id, payload) => request(`/tickets/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+        claimTicket: (id, coordinatorId) => request(`/tickets/${id}/claim`, { method: "POST", body: JSON.stringify({ coordinatorId }) }),
+        takeoverTicket: (id, coordinatorId, reason) => request(`/tickets/${id}/takeover`, { method: "POST", body: JSON.stringify({ coordinatorId, reason }) }),
         updateVendor: (id, payload) => request(`/vendors/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
         updateOnboarding: (id, payload) => request(`/onboarding/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
         addComment: (id, payload) => request(`/tickets/${id}/comments`, { method: "POST", body: JSON.stringify(payload) }),
