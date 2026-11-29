@@ -136,10 +136,12 @@ const Auth = {
     /**
      * Register a new user
      */
-    async signup(name, email, password) {
+    async signup(name, email, password, companyName = "", billingAddress = "") {
         if (window.HvacApi) {
             try {
-                const result = await window.HvacApi.signup(name, email, password);
+                const parts = name.trim().split(/\s+/);
+                const result = await window.HvacApi.signup({ firstName: parts[0] || "", lastName: parts.slice(1).join(" "),
+                    email, password, companyName, billingAddress });
                 const user = toSessionUser(result.user);
                 this.setSession(user, false);
                 return { success: true, user };

@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HvacConnect.ConsoleApp;
 
-internal static class VendorImportPipeline
+public static class VendorImportPipeline
 {
     private sealed record Field(string Key, string Label, bool Required, string[] Aliases);
     private static readonly Dictionary<string, Field[]> Fields = new(StringComparer.OrdinalIgnoreCase)

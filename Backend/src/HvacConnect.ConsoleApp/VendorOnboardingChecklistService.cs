@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HvacConnect.ConsoleApp;
 
-internal static class VendorOnboardingChecklistService
+public static class VendorOnboardingChecklistService
 {
     private sealed record Milestone(string Code, string Phase, string Description, int Order, bool AutoComplete = false);
 

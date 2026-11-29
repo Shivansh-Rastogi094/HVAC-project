@@ -48,6 +48,7 @@ function getTicketPagination() {
 window.Pages["tickets"] = function () {
     const user = Auth.getCurrentUser();
     const showManageAction = user && user.roleKey !== "enduser";
+    const showReopenAction = user?.roleKey === "enduser";
     getTicketPagination();
     const rows = ticketPageRows.map(t => [
         `<b>${t.id}</b>`,
@@ -60,6 +61,8 @@ window.Pages["tickets"] = function () {
         `<b>${t.technicianName}</b>`,
         ...(showManageAction
             ? [`<button class="btn small primary" onclick="openManageTicketModal('${t.id}')">Manage</button>`]
+            : showReopenAction && t.status === "Closed"
+                ? [`<button class="btn small primary" onclick="reopenTicketFromRow('${t.dbId}')">Reopen</button>`]
             : [])
     ]);
 
@@ -106,7 +109,7 @@ window.Pages["tickets"] = function () {
             "SLA Status",
             "Ticket Status",
             "Technician",
-            ...(showManageAction ? ["Action"] : [])
+            ...(showManageAction || showReopenAction ? ["Action"] : [])
         ],
         rows
     )}
@@ -136,6 +139,19 @@ window.Pages["tickets"] = function () {
         </article>
     `;
 };
+
+async function reopenTicketFromRow(ticketId) {
+    const actor = Auth.getCurrentUser();
+    if (!ticketId || !actor?.id) return;
+    try {
+        await HvacApi.reopenTicket(ticketId, actor.id);
+        await Store.loadFromApi();
+        App.showToast("Ticket reopened successfully.", "success");
+        Router.loadCurrentPage();
+    } catch (error) {
+        App.showToast(error.message || "Could not reopen ticket.", "error");
+    }
+}
 
 
 

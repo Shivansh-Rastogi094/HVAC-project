@@ -354,9 +354,13 @@ const Store = {
 
     async loadFromApi() {
         if (!window.HvacApi) return;
+        const currentUser = Auth.getCurrentUser();
+        const actingUserId = currentUser?.id;
+        const canViewStaff = ["superadmin", "vendoradmin", "coordinator"].includes(currentUser?.roleKey);
         const [vendors, customers, brandAccounts, locations, assets, technicians, coordinators, tickets, comments, imports, duplicates, audit, onboarding] = await Promise.all([
-            HvacApi.vendors(), HvacApi.customers(), HvacApi.brandAccounts(), HvacApi.locations(), HvacApi.assets(), HvacApi.technicians(), HvacApi.coordinators(),
-            HvacApi.tickets(), HvacApi.comments(), HvacApi.imports(), HvacApi.duplicates(), HvacApi.audit(), HvacApi.onboarding()
+            HvacApi.vendors(), HvacApi.customers(), HvacApi.brandAccounts(), HvacApi.locations(), HvacApi.assets(),
+            canViewStaff ? HvacApi.technicians(null, actingUserId) : Promise.resolve([]), canViewStaff ? HvacApi.coordinators(null, actingUserId) : Promise.resolve([]),
+            HvacApi.tickets({ actingUserId }), HvacApi.comments(actingUserId), HvacApi.imports(), HvacApi.duplicates(), HvacApi.audit(), HvacApi.onboarding()
         ]);
         const pretty = value => String(value || "").replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ");
         const dateText = value => value ? new Date(value).toLocaleString() : "";
@@ -440,9 +444,10 @@ const Store = {
     },
 
     async createVendor(input) {
-        const code = `WEB-${Date.now().toString().slice(-8)}`;
-        await HvacApi.create("vendors", { vendorCode: code, brandName: input.name, region: input.region,
-            primaryContactName: input.contactName || null, primaryContactEmail: input.contactEmail || null, primaryContactPhone: null });
+        const actor = Auth.getCurrentUser();
+        await HvacApi.create("vendors", { actingUserId: actor?.id, brandName: input.name, region: input.region,
+            primaryContactName: input.contactName, primaryContactEmail: input.contactEmail, primaryContactPhone: input.contactPhone,
+            adminFirstName: input.adminFirstName, adminLastName: input.adminLastName, adminEmail: input.adminEmail, adminPassword: input.adminPassword });
         await this.loadFromApi();
     },
 
@@ -451,7 +456,7 @@ const Store = {
         if (!vendor) throw new Error("Select a registered vendor.");
         const names = input.name.trim().split(/\s+/, 2);
         await HvacApi.createTechnician({ firstName: names[0], lastName: names[1] || "", email: input.email,
-            password: input.password, phoneNumber: input.phone, vendorId: vendor.dbId, specialisation: input.specialization });
+            password: input.password, phoneNumber: input.phone, vendorId: vendor.dbId, specialisation: input.specialization, actingUserId: Auth.getCurrentUser()?.id });
         await this.loadFromApi();
     },
 
@@ -460,7 +465,7 @@ const Store = {
         if (!vendor) throw new Error("Select a registered vendor.");
         const names = input.name.trim().split(/\s+/, 2);
         await HvacApi.createCoordinator({ firstName: names[0], lastName: names[1] || "", email: input.email,
-            password: input.password, phoneNumber: input.phone || null, vendorId: vendor.dbId });
+            password: input.password, phoneNumber: input.phone || null, vendorId: vendor.dbId, actingUserId: Auth.getCurrentUser()?.id });
         await this.loadFromApi();
     },
 
@@ -469,7 +474,8 @@ const Store = {
         if (!customer) throw new Error("Select a customer that exists in the customer registry.");
         const vendor = this.vendors.find(x => x.id === input.vendorId || x.name === input.vendorName);
         const code = `LOC-${Date.now().toString().slice(-8)}`;
-        await HvacApi.create("locations", { siteCode: code, canonicalCustomerId: customer.dbId, primaryVendorId: vendor?.dbId || null,
+        const actor = Auth.getCurrentUser();
+        await HvacApi.create("locations", { siteCode: code, actingUserId: actor?.id, canonicalCustomerId: customer.dbId, primaryVendorId: vendor?.dbId || null,
             siteName: input.name, addressLine: input.addressLine || input.address || "", city: input.city, state: input.state,
             postalCode: input.postalCode, siteContactName: input.siteContactName || null, siteContactPhone: input.siteContactPhone || null,
             accessInstructions: input.accessNotes || null, timeZone: input.timezone || "America/New_York", operatingHours: input.operatingHours || null });
@@ -483,9 +489,10 @@ const Store = {
             "Walk-in Cooler": "WalkInCoolerFreezer", "Walk-in Cooler/Freezer": "WalkInCoolerFreezer",
             "Refrigeration Rack": "RefrigerationRack", "Air Handling Unit": "RooftopUnit" };
         const status = ({ "Maintenance Due": "ServiceReview", "Out Of Service": "Decommissioned", Inactive: "Decommissioned" })[input.status] || input.status;
+        const actor = Auth.getCurrentUser();
         await HvacApi.create("assets", { assetTag: input.id, siteLocationId: site.dbId, category: categories[input.category] || input.category,
             manufacturer: input.manufacturer, modelNumber: input.model || null, serialNumber: input.serial || null,
-            refrigerantType: input.refrigerant || null, installDate: input.installDate || null, warrantyEndDate: input.warrantyEnd || null, status });
+            refrigerantType: input.refrigerant || null, installDate: input.installDate || null, warrantyEndDate: input.warrantyEnd || null, status, actingUserId: actor?.id });
         await this.loadFromApi();
     },
 
@@ -498,7 +505,7 @@ const Store = {
         if (!site || !customer) throw new Error("The selected asset must belong to a registered customer location.");
         const nextNumber = Math.max(2399, ...this.tickets.map(t => Number(String(t.id).replace(/\D/g, "")) || 0)) + 1;
         const user = Auth.getCurrentUser();
-        await HvacApi.create("tickets", { ticketNumber: `TKT-${nextNumber}`, canonicalCustomerId: customer.dbId,
+        await HvacApi.create("tickets", { ticketNumber: `TKT-${nextNumber}`, actingUserId: user?.id || null, canonicalCustomerId: customer.dbId,
             siteLocationId: site.dbId, assetEquipmentId: asset.dbId, vendorId: vendor?.dbId || null,
             title: input.title, description: input.description || null, priority: input.priority, raisedByUserId: user?.id || null });
         await this.loadFromApi();
@@ -508,9 +515,12 @@ const Store = {
         const ticket = this.tickets.find(t => t.id === ticketId);
         if (!ticket?.dbId) throw new Error("Ticket could not be found.");
         const status = changes.status && ({ "In Progress": "InProgress" })[changes.status] || changes.status;
-        const slaState = changes.slaState && ({ "Within SLA": "WithinSLA", "At Risk": "AtRisk" })[changes.slaState] || changes.slaState;
-        await HvacApi.updateTicket(ticket.dbId, { status: status || null, priority: changes.priority || null,
-            slaState: slaState || null, assignedTechnicianId: null, resolutionNotes: changes.resolutionNotes ?? null });
+        const user = Auth.getCurrentUser();
+        if (status && status !== ticket.status) await HvacApi.updateTicketStatus(ticket.dbId, {
+            actingUserId: user?.id, status, resolutionNotes: changes.resolutionNotes ?? null
+        });
+        if (changes.priority) await HvacApi.updateTicket(ticket.dbId, { actingUserId: user?.id, status: null,
+            priority: changes.priority, slaState: null, assignedTechnicianId: null, resolutionNotes: null });
         await this.loadFromApi();
         return this.tickets.find(t => t.id === ticketId) || null;
     },
@@ -538,9 +548,9 @@ const Store = {
         if (ticket) {
             if (window.HvacApi && ticket.dbId) {
                 const statuses = { "In Progress": "InProgress" };
-                const sla = newStatus === "Resolved" || newStatus === "Closed" ? "WithinSLA" : null;
-                await HvacApi.updateTicket(ticket.dbId, { status: statuses[newStatus] || newStatus, priority: null,
-                    slaState: sla, assignedTechnicianId: null, resolutionNotes: workNotes || (newStatus === "Resolved" ? ticket.resolutionNotes : null) });
+                const actor = Auth.getCurrentUser();
+                await HvacApi.updateTicketStatus(ticket.dbId, { actingUserId: actor?.id, status: statuses[newStatus] || newStatus,
+                    resolutionNotes: workNotes || (newStatus === "Resolved" ? ticket.resolutionNotes : null) });
                 if (message) await this.addTicketComment(ticketId, message, false);
                 await this.loadFromApi();
                 return this.tickets.find(t => t.id === ticketId) || null;

@@ -120,16 +120,21 @@ function openCreateVendorModal() {
                         </div>
                         <div class="form-group">
                             <label for="vendorContact">Primary Contact*</label>
-                            <input id="vendorContact" type="number" maxlength="10">
+                            <input id="vendorContact" type="text" maxlength="100">
                         </div>
                         <div class="form-group">
                             <label for="vendorEmail">Contact Email*</label>
-                            <input id="vendorEmail" type="email" maxlength="254">
+                            <input id="vendorEmail" type="email" maxlength="254" required>
                         </div>
+                        <div class="form-group"><label for="vendorPhone">Contact Phone*</label><input id="vendorPhone" type="tel" required></div>
                         <div class="form-group">
                             <label for="vendorSites">Serviced Locations</label>
                             <input id="vendorSites" type="number" min="0" step="1" value="0">
                         </div>
+                        <div class="form-group"><label for="vendorAdminFirst">Admin First Name*</label><input id="vendorAdminFirst" required></div>
+                        <div class="form-group"><label for="vendorAdminLast">Admin Last Name*</label><input id="vendorAdminLast" required></div>
+                        <div class="form-group"><label for="vendorAdminEmail">Admin Login Email*</label><input id="vendorAdminEmail" type="email" required></div>
+                        <div class="form-group"><label for="vendorAdminPassword">Initial Password*</label><input id="vendorAdminPassword" type="password" minlength="8" required></div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -148,18 +153,23 @@ async function saveNewVendor() {
     const contactName = document.getElementById("vendorContact").value.trim();
     const emailInput = document.getElementById("vendorEmail");
     const contactEmail = emailInput.value.trim();
+    const contactPhone = document.getElementById("vendorPhone").value.trim();
     const sitesInput = document.getElementById("vendorSites");
     const sitesCount = Number(sitesInput.value);
+    const adminFirstName = document.getElementById("vendorAdminFirst").value.trim();
+    const adminLastName = document.getElementById("vendorAdminLast").value.trim();
+    const adminEmail = document.getElementById("vendorAdminEmail").value.trim();
+    const adminPassword = document.getElementById("vendorAdminPassword").value;
 
     if (!name || !region || !Number.isInteger(sitesCount) || sitesCount < 0 ||
-        (contactEmail && !emailInput.checkValidity())) {
-        App.showToast("Enter a vendor name, region, valid contact email, and location count.", "error");
+        !emailInput.checkValidity() || !contactPhone) {
+        App.showToast("Enter vendor and contact details, admin credentials, and a valid location count.", "error");
         return;
     }
 
     const contact = [contactName, contactEmail].filter(Boolean).join(" · ") || "Not provided";
     try {
-        await Store.createVendor({ name, region, contactName, contactEmail });
+        await Store.createVendor({ name, region, contactName, contactEmail, contactPhone, adminFirstName, adminLastName, adminEmail, adminPassword });
     } catch (error) {
         App.showToast(error.message || "Could not register vendor.", "error");
         return;
