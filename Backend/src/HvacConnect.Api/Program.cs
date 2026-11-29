@@ -83,8 +83,54 @@ app.MapPost("/api/tickets",async(TicketInput x,HvacDbContext db)=>{var t=new Ser
 app.MapPatch("/api/tickets/{id:int}",async(int id,TicketUpdate x,HvacDbContext db)=>{var t=await db.ServiceTickets.FindAsync(id); if(t is null)return Results.NotFound(); if(x.Status.HasValue){t.Status=x.Status.Value;if(x.Status==TicketStatus.Resolved)t.ResolvedAt=DateTime.UtcNow;if(x.Status==TicketStatus.Closed)t.ClosedAt=DateTime.UtcNow;} if(x.Priority.HasValue)t.Priority=x.Priority.Value; if(x.SLAState.HasValue)t.SLAState=x.SLAState.Value; if(x.AssignedTechnicianId.HasValue){t.AssignedTechnicianId=x.AssignedTechnicianId;t.AssignedAt=DateTime.UtcNow;} if(x.ResolutionNotes is not null)t.ResolutionNotes=x.ResolutionNotes; t.UpdatedAt=DateTime.UtcNow; await db.SaveChangesAsync(); return Results.Ok(t);});
 app.MapPost("/api/tickets/{id:int}/comments",async(int id,CommentInput x,HvacDbContext db)=>{if(!await db.ServiceTickets.AnyAsync(t=>t.Id==id))return Results.NotFound(); var c=new TicketComment {TicketId=id,AuthorUserId=x.AuthorUserId,CommentText=x.CommentText,IsInternalOnly=x.IsInternalOnly}; db.TicketComments.Add(c); await db.SaveChangesAsync(); return Results.Created($"/api/tickets/{id}/comments/{c.Id}",c);});
 app.MapGet("/api/comments",async(HvacDbContext db)=>Results.Ok(await db.TicketComments.Include(x=>x.AuthorUser).Include(x=>x.Ticket).OrderBy(x=>x.CreatedAt).Select(x=>new {x.Id,ticketId=x.Ticket!.TicketNumber,author=x.AuthorUser!.FirstName+" "+x.AuthorUser.LastName,role=x.AuthorUser.Role.ToString(),time=x.CreatedAt,text=x.CommentText,isInternal=x.IsInternalOnly}).ToListAsync()));
-app.MapGet("/api/technicians",async(HvacDbContext db)=>Results.Ok(await db.Users.Where(x=>x.Role==UserRole.Technician).Include(x=>x.Vendor).Select(x=>new {x.Id,x.EmployeeCode,x.FirstName,x.LastName,x.Email,x.PhoneNumber,x.Specialisation,x.AvailabilityStatus,x.VendorId,vendorName=x.Vendor==null?null:x.Vendor.BrandName,x.IsActive}).ToListAsync()));
-app.MapPost("/api/technicians",async(TechnicianInput x,HvacDbContext db)=>{if(await db.Users.AnyAsync(u=>u.Email==x.Email.Trim()))return Results.Conflict(new{message="An account with this email already exists."});var u=new User{FirstName=x.FirstName.Trim(),LastName=x.LastName.Trim(),Email=x.Email.Trim().ToLowerInvariant(),PasswordHash=PasswordService.HashPassword(x.Password),PhoneNumber=x.PhoneNumber,VendorId=x.VendorId,Specialisation=x.Specialisation,EmployeeCode=$"TECH-{Guid.NewGuid():N}"[..13].ToUpperInvariant(),Role=UserRole.Technician,IsActive=true};db.Users.Add(u);await db.SaveChangesAsync();return Results.Created($"/api/technicians/{u.Id}",new{u.Id,u.EmployeeCode,u.FirstName,u.LastName,u.Email,u.PhoneNumber,u.Specialisation,u.VendorId});});
+app.MapGet("/api/technicians", async (int? vendorId, HvacDbContext db) => {
+    var query = db.Users.Where(x => x.Role == UserRole.Technician).Include(x => x.Vendor).AsQueryable();
+    if (vendorId.HasValue) query = query.Where(x => x.VendorId == vendorId);
+    return Results.Ok(await query.OrderBy(x => x.LastName).ThenBy(x => x.FirstName)
+        .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Email, x.PhoneNumber, x.Specialisation,
+            x.AvailabilityStatus, x.VendorId, vendorCode = x.Vendor == null ? null : x.Vendor.VendorCode,
+            vendorName = x.Vendor == null ? null : x.Vendor.BrandName, x.IsActive }).ToListAsync());
+});
+app.MapPost("/api/technicians", async (TechnicianInput x, HvacDbContext db) => {
+    var email = x.Email?.Trim().ToLowerInvariant() ?? "";
+    if (string.IsNullOrWhiteSpace(x.FirstName) || string.IsNullOrWhiteSpace(x.LastName) ||
+        !email.Contains('@') || string.IsNullOrEmpty(x.Password) || x.Password.Length < 8 || string.IsNullOrWhiteSpace(x.Specialisation))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["First and last name, valid email, password (8+ characters), and specialisation are required."] });
+    if (await db.Users.AnyAsync(u => u.Email == email)) return Results.Conflict(new { message = "An account with this email already exists." });
+    if (!await db.Vendors.AnyAsync(v => v.Id == x.VendorId && v.IsActive)) return Results.BadRequest(new { message = "Select an active vendor." });
+    var employeeCode = string.IsNullOrWhiteSpace(x.EmployeeCode) ? $"TECH-{Guid.NewGuid():N}"[..13].ToUpperInvariant() : x.EmployeeCode.Trim();
+    if (await db.Users.AnyAsync(u => u.EmployeeCode == employeeCode)) return Results.Conflict(new { message = "An account with this employee code already exists." });
+    var user = new User { FirstName = x.FirstName.Trim(), LastName = x.LastName.Trim(), Email = email,
+        PasswordHash = PasswordService.HashPassword(x.Password), PhoneNumber = x.PhoneNumber, VendorId = x.VendorId,
+        Specialisation = x.Specialisation.Trim(), EmployeeCode = employeeCode, Role = UserRole.Technician,
+        AvailabilityStatus = TechnicianAvailability.Available, IsActive = true };
+    db.Users.Add(user);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/technicians/{user.Id}", StaffDto(user));
+});
+app.MapGet("/api/coordinators", async (int? vendorId, HvacDbContext db) => {
+    var query = db.Users.Where(x => x.Role == UserRole.ServiceCoordinator).Include(x => x.Vendor).AsQueryable();
+    if (vendorId.HasValue) query = query.Where(x => x.VendorId == vendorId);
+    return Results.Ok(await query.OrderBy(x => x.LastName).ThenBy(x => x.FirstName)
+        .Select(x => new { x.Id, x.FirstName, x.LastName, x.Email, x.PhoneNumber, x.VendorId,
+            vendorCode = x.Vendor == null ? null : x.Vendor.VendorCode, vendorName = x.Vendor == null ? null : x.Vendor.BrandName,
+            x.IsActive, x.CreatedAt }).ToListAsync());
+});
+app.MapPost("/api/coordinators", async (CoordinatorInput x, HvacDbContext db) => {
+    var email = x.Email?.Trim().ToLowerInvariant() ?? "";
+    if (string.IsNullOrWhiteSpace(x.FirstName) || string.IsNullOrWhiteSpace(x.LastName) ||
+        !email.Contains('@') || string.IsNullOrEmpty(x.Password) || x.Password.Length < 8)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["First and last name, valid email, and password (8+ characters) are required."] });
+    if (await db.Users.AnyAsync(u => u.Email == email)) return Results.Conflict(new { message = "An account with this email already exists." });
+    var vendor = await db.Vendors.FirstOrDefaultAsync(v => v.Id == x.VendorId && v.IsActive && v.Status == VendorStatus.Active);
+    if (vendor is null) return Results.BadRequest(new { message = "Select an active vendor." });
+    var user = new User { FirstName = x.FirstName.Trim(), LastName = x.LastName.Trim(), Email = email,
+        PasswordHash = PasswordService.HashPassword(x.Password), PhoneNumber = x.PhoneNumber,
+        VendorId = vendor.Id, Role = UserRole.ServiceCoordinator, IsActive = true };
+    db.Users.Add(user);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/coordinators/{user.Id}", StaffDto(user, vendor.BrandName, vendor.VendorCode));
+});
 app.MapGet("/api/onboarding",async(HvacDbContext db)=>Results.Ok(await db.VendorOnboardingChecklists.Include(x=>x.Vendor).OrderBy(x=>x.SortOrder).Select(x=>new {x.Id,x.VendorId,vendorCode=x.Vendor!.VendorCode,x.TaskCode,x.Phase,x.TaskDescription,x.SortOrder,x.IsCompleted,x.CompletedByUserId,x.CompletedAt}).ToListAsync()));
 app.MapPatch("/api/onboarding/{id:int}",async(int id,OnboardingUpdate x,HvacDbContext db)=>{var c=await db.VendorOnboardingChecklists.FindAsync(id);if(c is null)return Results.NotFound();c.IsCompleted=x.IsCompleted;c.CompletedByUserId=x.IsCompleted?x.CompletedByUserId:null;c.CompletedAt=x.IsCompleted?DateTime.UtcNow:null;await db.SaveChangesAsync();return Results.Ok(c);});
 app.MapGet("/api/imports",async(HvacDbContext db)=>Results.Ok(await db.ImportJobs.Include(x=>x.Vendor).OrderByDescending(x=>x.CreatedAt).Select(x=>new {x.Id,x.JobCode,x.EntityType,x.Status,x.OriginalFileName,x.TotalRows,x.ValidRows,x.WarningRows,x.ErrorRows,x.DuplicateRows,x.CreatedAt,vendorName=x.Vendor!.BrandName}).ToListAsync()));
@@ -234,6 +280,11 @@ app.MapGet("/api/dashboard/summary",async(HvacDbContext db)=>Results.Ok(new {ven
 app.Run();
 
 static object UserDto(User u)=>new {u.Id,email=u.Email,name=$"{u.FirstName} {u.LastName}",u.FirstName,u.LastName,role=u.Role.ToString(),u.VendorId,vendorCode=u.Vendor?.VendorCode,vendorName=u.Vendor?.BrandName,u.CustomerId,customerName=u.Customer?.CustomerName,u.EmployeeCode,u.Specialisation};
+static object StaffDto(User u, string? vendorName = null, string? vendorCode = null) => new {
+    u.Id, u.EmployeeCode, u.FirstName, u.LastName, u.Email, u.PhoneNumber, u.Specialisation,
+    role = u.Role.ToString(), u.VendorId, vendorCode = u.Vendor?.VendorCode ?? vendorCode,
+    vendorName = u.Vendor?.BrandName ?? vendorName, u.IsActive, u.CreatedAt
+};
 record LoginRequest(string Email,string Password);
 record SignupRequest(string Name,string Email,string Password);
 record VendorInput(string VendorCode,string BrandName,string Region,string? LegalEntityName,string? PrimaryContactName,string? PrimaryContactEmail,string? PrimaryContactPhone);
@@ -246,5 +297,6 @@ record CommentInput(int AuthorUserId,string CommentText,bool IsInternalOnly);
 record DuplicateDecisionInput(DuplicateDecision Decision,string? Notes,int? UserId);
 record VendorUpdate(VendorStatus? Status,OnboardingPhase? OnboardingPhase,DateOnly? CutoverDate);
 record OnboardingUpdate(bool IsCompleted,int? CompletedByUserId);
-record TechnicianInput(string FirstName,string LastName,string Email,string Password,string? PhoneNumber,int VendorId,string Specialisation);
+record TechnicianInput(string? FirstName,string? LastName,string? Email,string? Password,string? PhoneNumber,int VendorId,string? Specialisation,string? EmployeeCode = null);
+record CoordinatorInput(string? FirstName,string? LastName,string? Email,string? Password,string? PhoneNumber,int VendorId);
 record ImportUpdate(ImportJobStatus? Status,string? MappingConfigJson,string? BatchDescription);

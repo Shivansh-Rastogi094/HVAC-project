@@ -354,8 +354,8 @@ const Store = {
 
     async loadFromApi() {
         if (!window.HvacApi) return;
-        const [vendors, customers, brandAccounts, locations, assets, technicians, tickets, comments, imports, duplicates, audit, onboarding] = await Promise.all([
-            HvacApi.vendors(), HvacApi.customers(), HvacApi.brandAccounts(), HvacApi.locations(), HvacApi.assets(), HvacApi.technicians(),
+        const [vendors, customers, brandAccounts, locations, assets, technicians, coordinators, tickets, comments, imports, duplicates, audit, onboarding] = await Promise.all([
+            HvacApi.vendors(), HvacApi.customers(), HvacApi.brandAccounts(), HvacApi.locations(), HvacApi.assets(), HvacApi.technicians(), HvacApi.coordinators(),
             HvacApi.tickets(), HvacApi.comments(), HvacApi.imports(), HvacApi.duplicates(), HvacApi.audit(), HvacApi.onboarding()
         ]);
         const pretty = value => String(value || "").replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ");
@@ -396,6 +396,9 @@ const Store = {
         this.technicians = technicians.map(t => ({ dbId: t.id, id: t.employeeCode || `USER-${t.id}`, name: `${t.firstName} ${t.lastName}`.trim(), email: t.email,
             vendorId: vendorById.get(t.vendorId)?.vendorCode || "", vendorName: t.vendorName || "", specialization: t.specialisation || "",
             activeTickets: 0, status: t.isActive ? "Active" : "Inactive", availability: pretty(t.availabilityStatus), phone: t.phoneNumber || "" }));
+        this.coordinators = coordinators.map(c => ({ dbId: c.id, name: `${c.firstName} ${c.lastName}`.trim(), email: c.email,
+            phone: c.phoneNumber || "", vendorId: vendorById.get(c.vendorId)?.vendorCode || c.vendorCode || "",
+            vendorName: c.vendorName || "", status: c.isActive ? "Active" : "Inactive" }));
         const techById = new Map(technicians.map(t => [t.id, t]));
         this.tickets = tickets.map(t => {
             const tech = techById.get(t.assignedTechnicianId);
@@ -449,6 +452,15 @@ const Store = {
         const names = input.name.trim().split(/\s+/, 2);
         await HvacApi.createTechnician({ firstName: names[0], lastName: names[1] || "", email: input.email,
             password: input.password, phoneNumber: input.phone, vendorId: vendor.dbId, specialisation: input.specialization });
+        await this.loadFromApi();
+    },
+
+    async createCoordinator(input) {
+        const vendor = this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName);
+        if (!vendor) throw new Error("Select a registered vendor.");
+        const names = input.name.trim().split(/\s+/, 2);
+        await HvacApi.createCoordinator({ firstName: names[0], lastName: names[1] || "", email: input.email,
+            password: input.password, phoneNumber: input.phone || null, vendorId: vendor.dbId });
         await this.loadFromApi();
     },
 

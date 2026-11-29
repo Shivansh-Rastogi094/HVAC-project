@@ -26,7 +26,10 @@ The API listens on `http://localhost:5000` by default and applies database migra
 | GET | `/api/tickets/{id}` | Ticket with comments |
 | PATCH | `/api/tickets/{id}` | Update status, priority, technician assignment, or resolution notes |
 | POST | `/api/tickets/{id}/comments` | Add ticket comment |
-| GET, POST | `/api/technicians` | Technician roster and create |
+| GET | `/api/technicians?vendorId={id}` | Technician roster, optionally filtered by vendor |
+| POST | `/api/technicians` | Create technician; accepts firstName, lastName, email, password, phoneNumber, vendorId, specialisation, and optional employeeCode |
+| GET | `/api/coordinators?vendorId={id}` | Service coordinator roster, optionally filtered by vendor |
+| POST | `/api/coordinators` | Create service coordinator; accepts firstName, lastName, email, password, phoneNumber, and vendorId |
 | GET, POST | `/api/imports` | Import history and multipart CSV/XLSX upload with row staging |
 | PATCH | `/api/imports/{id}` | Save mapping and import stage |
 | POST | `/api/imports/{id}/commit` | Commit validated customer, location, or asset rows |

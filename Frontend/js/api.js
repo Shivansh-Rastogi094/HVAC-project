@@ -23,7 +23,9 @@
         dashboard: () => request("/dashboard/summary"),
         vendors: () => request("/vendors"), customers: () => request("/customers"), brandAccounts: () => request("/brand-accounts"),
         locations: () => request("/locations"), assets: () => request("/assets"),
-        tickets: () => request("/tickets"), comments: () => request("/comments"), technicians: () => request("/technicians"),
+        tickets: () => request("/tickets"), comments: () => request("/comments"),
+        technicians: vendorId => request("/technicians" + (vendorId ? `?vendorId=${encodeURIComponent(vendorId)}` : "")),
+        coordinators: vendorId => request("/coordinators" + (vendorId ? `?vendorId=${encodeURIComponent(vendorId)}` : "")),
         imports: () => request("/imports"), duplicates: () => request("/duplicates"), audit: () => request("/audit"), onboarding: () => request("/onboarding"),
         create: (resource, payload) => request(`/${resource}`, { method: "POST", body: JSON.stringify(payload) }),
         uploadImport: form => request("/imports", { method: "POST", body: form }),
@@ -34,6 +36,7 @@
         updateOnboarding: (id, payload) => request(`/onboarding/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
         addComment: (id, payload) => request(`/tickets/${id}/comments`, { method: "POST", body: JSON.stringify(payload) }),
         decideDuplicate: (id, payload) => request(`/duplicates/${id}/decision`, { method: "POST", body: JSON.stringify(payload) }),
-        createTechnician: payload => request("/technicians", { method: "POST", body: JSON.stringify(payload) })
+        createTechnician: payload => request("/technicians", { method: "POST", body: JSON.stringify(payload) }),
+        createCoordinator: payload => request("/coordinators", { method: "POST", body: JSON.stringify(payload) })
     };
 })();

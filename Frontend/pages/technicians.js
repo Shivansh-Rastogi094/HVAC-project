@@ -66,6 +66,7 @@ window.Pages["technicians"] = function() {
                     <option value="Desert Air Systems">Desert Air Systems</option>
                 </select>
                 <button class="btn primary" onclick="openCreateTechnicianModal()">+ Add Technician / Worker</button>
+                <button class="btn" onclick="openCreateCoordinatorModal()">+ Add Service Coordinator</button>
             </div>
 
             <div class="card-title">
@@ -103,7 +104,14 @@ window.Pages["technicians"] = function() {
                     Directly assignable through Service Coordinator dispatch desk
                 </small>
             </div>
-
+            <div style="margin-top:20px;">
+                <div class="card-title">
+                    <div><h3>Service Coordinators</h3><p>Dispatch and coordination staff assigned to each vendor.</p></div>
+                </div>
+                ${UI.table(["Coordinator", "Email", "Vendor", "Phone", "Status"], Store.coordinators.map(c => [
+                    `<b>${c.name}</b>`, c.email, c.vendorName, c.phone, UI.badge(c.status)
+                ]))}
+            </div>
         </article>
     `;
 };
@@ -361,6 +369,51 @@ function openCreateTechnicianModal() {
     modal.style.display = "flex";
 }
 
+function openCreateCoordinatorModal() {
+    const modal = document.getElementById("modalContainer");
+    if (!modal) return;
+    modal.innerHTML = `
+        <div class="modal-overlay"><div class="modal">
+            <div class="modal-header"><h2>Add Service Coordinator</h2><button class="close-btn" onclick="closeModal()">✕</button></div>
+            <div class="modal-body">
+                <form id="coordinatorForm" onsubmit="saveCoordinator(event)">
+                    <div class="form-grid">
+                        <div class="form-group"><label>Full Name *</label><input id="coordinatorName" required></div>
+                        <div class="form-group"><label>Work Email *</label><input id="coordinatorEmail" type="email" required></div>
+                        <div class="form-group"><label>Desk Phone</label><input id="coordinatorPhone" type="tel"></div>
+                        <div class="form-group"><label>Initial Password *</label><input id="coordinatorPassword" type="password" minlength="8" required></div>
+                        <div class="form-group"><label>Vendor *</label><select id="coordinatorVendor" required>
+                            <option value="">Select Vendor</option>
+                            ${Store.vendors.map(v => `<option value="${v.id}">${v.name.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</option>`).join("")}
+                        </select></div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" type="submit" form="coordinatorForm">Create Coordinator</button></div>
+        </div></div>`;
+    modal.style.display = "flex";
+}
+
+async function saveCoordinator(event) {
+    event?.preventDefault();
+    const form = document.getElementById("coordinatorForm");
+    if (!form?.reportValidity()) return;
+    try {
+        await Store.createCoordinator({
+            name: document.getElementById("coordinatorName").value.trim(),
+            email: document.getElementById("coordinatorEmail").value.trim(),
+            phone: document.getElementById("coordinatorPhone").value.trim(),
+            password: document.getElementById("coordinatorPassword").value,
+            vendorId: document.getElementById("coordinatorVendor").value
+        });
+        App.showToast("Service coordinator created successfully.", "success");
+        closeModal();
+        Router.loadCurrentPage();
+    } catch (error) {
+        App.showToast(error.message || "Could not create service coordinator.", "error");
+    }
+}
+
 //   Save Technician
 
 async function saveTechnician(event) {
@@ -428,5 +481,7 @@ async function saveTechnician(event) {
 //Expose Functions Globally
 window.openTechnicianDetail = openTechnicianDetail;
 window.openCreateTechnicianModal = openCreateTechnicianModal;
+window.openCreateCoordinatorModal = openCreateCoordinatorModal;
+window.saveCoordinator = saveCoordinator;
 window.saveTechnician = saveTechnician;
 window.closeModal = closeModal;
