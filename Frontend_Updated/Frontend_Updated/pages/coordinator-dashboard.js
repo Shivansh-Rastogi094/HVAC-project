@@ -16,6 +16,30 @@ window.Pages["coordinator-dashboard"] = function() {
         ["In Field Execution", inProgress.length, "Technicians currently on site", "⚒"]
     ];
 
+    const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];
+    const ticketCounts = ticketStatuses.map(status => ({
+        label: status,
+        value: Store.tickets.filter(ticket => ticket.status === status).length
+    }));
+    const ticketChart = UI.verticalBarChart(ticketCounts, {
+        title: "Service tickets by status",
+        ariaLabel: `Bar chart showing ${Store.tickets.length} tickets grouped by status`,
+        valueSuffix: "tickets"
+    });
+
+    const activeStatuses = ["Open", "Assigned", "In Progress"];
+    const technicianLoads = Store.technicians.map(technician => ({
+        label: `${technician.name} · ${technician.id}`,
+        value: Store.tickets.filter(ticket =>
+            ticket.technicianId === technician.id && activeStatuses.includes(ticket.status)
+        ).length
+    }));
+    const technicianChart = UI.horizontalBarChart(technicianLoads, {
+        title: "Active tickets by technician",
+        ariaLabel: "Horizontal bar chart showing active ticket assignments by technician",
+        valueSuffix: " tickets"
+    });
+
     const queueRows = Store.tickets
         .filter(t => t.status !== "Closed")
         .map(t => [
@@ -43,6 +67,30 @@ window.Pages["coordinator-dashboard"] = function() {
 
         ${UI.kpis(kpiItems)}
 
+        <div class="grid two-col dashboard-panels">
+            <article class="card">
+                <div class="card-title">
+                    <div>
+                        <h3>Service ticket status</h3>
+                        <p>Current workload across ${Store.tickets.length} tickets.</p>
+                    </div>
+                    <a href="#tickets">Ticket queue</a>
+                </div>
+                <div class="dashboard-chart-frame">${ticketChart}</div>
+            </article>
+
+            <article class="card">
+                <div class="card-title">
+                    <div>
+                        <h3>Technician workload</h3>
+                        <p>Open, assigned, and in-progress tickets by technician.</p>
+                    </div>
+                    <a href="#technicians">Technician roster</a>
+                </div>
+                <div class="dashboard-chart-frame">${technicianChart}</div>
+            </article>
+        </div>
+
         <div style="margin-top: 20px;">
             <article class="card">
                 <div class="card-title">
@@ -56,49 +104,24 @@ window.Pages["coordinator-dashboard"] = function() {
             </article>
         </div>
 
-        <div class="grid two-col" style="margin-top: 20px;">
-            <article class="card">
-                <div class="card-title">
-                    <div>
-                        <h3>Coordinator Escalation Follow-ups</h3>
-                        <p>High-priority operational actions requiring dispatcher intervention.</p>
-                    </div>
+        <article class="card dashboard-activity">
+            <div class="card-title">
+                <div>
+                    <h3>Coordinator Escalation Follow-ups</h3>
+                    <p>High-priority operational actions requiring dispatcher intervention.</p>
                 </div>
-                <div class="list">
-                    ${followUps.map(f => `
-                        <div class="list-row">
-                            <div>
-                                <b>${f.title}</b>
-                                <small>${f.desc}</small>
-                            </div>
-                            <span class="badge ${f.badgeType}">${f.tag}</span>
+            </div>
+            <div class="list">
+                ${followUps.map(f => `
+                    <div class="list-row">
+                        <div>
+                            <b>${f.title}</b>
+                            <small>${f.desc}</small>
                         </div>
-                    `).join("")}
-                </div>
-            </article>
-
-            <article class="card">
-                <div class="card-title">
-                    <div>
-                        <h3>Technician Availability Status</h3>
-                        <p>Field specialist current capacity and assignment count.</p>
+                        <span class="badge ${f.badgeType}">${f.tag}</span>
                     </div>
-                    <a href="#" onclick="App.navigate('technicians'); return false;">View all</a>
-                </div>
-                <div class="list">
-                    ${Store.technicians.map(t => `
-                        <div class="list-row">
-                            <div>
-                                <b>${t.name} (${t.id})</b>
-                                <small>${t.vendorName} · ${t.specialization}</small>
-                            </div>
-                            <div>
-                                <span class="badge ${t.activeTickets >= 3 ? 'amber' : 'green'}">${t.activeTickets} Active Jobs</span>
-                            </div>
-                        </div>
-                    `).join("")}
-                </div>
-            </article>
-        </div>
+                `).join("")}
+            </div>
+        </article>
     `;
 };
