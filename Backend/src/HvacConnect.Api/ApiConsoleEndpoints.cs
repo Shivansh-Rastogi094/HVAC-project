@@ -27,10 +27,10 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> ReopenTicket(int id, ActingUserInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor?.Role != UserRole.EndUser) return Results.Forbid();
+        if (actor?.Role != UserRole.EndUser) return ApiResults.Forbidden();
         var ticket = await db.ServiceTickets.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
         if (ticket is null) return Results.NotFound();
-        if (ticket.CanonicalCustomerId != actor.CustomerId) return Results.Forbid();
+        if (ticket.CanonicalCustomerId != actor.CustomerId) return ApiResults.Forbidden();
         if (ticket.Status != TicketStatus.Closed) return Results.Conflict(new { message = "Only closed tickets can be reopened." });
         var nextStatus = ticket.AssignedTechnicianId.HasValue ? TicketStatus.Assigned : TicketStatus.Open;
         var now = DateTime.UtcNow;
@@ -50,10 +50,10 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> TechnicianSuggestions(int id, int actingUserId, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == actingUserId && u.IsActive);
-        if (actor is null || actor.Role is not (UserRole.ServiceCoordinator or UserRole.VendorAdmin or UserRole.SuperAdmin)) return Results.Forbid();
+        if (actor is null || actor.Role is not (UserRole.ServiceCoordinator or UserRole.VendorAdmin or UserRole.SuperAdmin)) return ApiResults.Forbidden();
         var ticket = await db.ServiceTickets.Include(t => t.Asset).FirstOrDefaultAsync(t => t.Id == id);
         if (ticket is null) return Results.NotFound();
-        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId) return Results.Forbid();
+        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId) return ApiResults.Forbidden();
         var techQuery = db.Users.Include(u => u.Vendor).Where(u => u.Role == UserRole.Technician && u.IsActive);
         if (actor.Role == UserRole.VendorAdmin) techQuery = techQuery.Where(u => u.VendorId == actor.VendorId);
         var techs = await techQuery.ToListAsync();
@@ -90,7 +90,7 @@ internal static class ApiConsoleEndpoints
             UserRole.VendorAdmin => actor.VendorId == tech.VendorId,
             _ => false
         };
-        if (!authorized) return Results.Forbid();
+        if (!authorized) return ApiResults.Forbidden();
         await RefreshAvailability(db, id);
         var jobs = await db.ServiceTickets.Where(t => t.AssignedTechnicianId == id && t.Status != TicketStatus.Closed)
             .Include(t => t.Customer).Include(t => t.SiteLocation).Include(t => t.Asset)
@@ -106,7 +106,7 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> CreateVendorAdmin(int id, VendorAdminCreateInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor?.Role != UserRole.SuperAdmin) return Results.Forbid();
+        if (actor?.Role != UserRole.SuperAdmin) return ApiResults.Forbidden();
         var vendor = await db.Vendors.FirstOrDefaultAsync(v => v.Id == id && v.IsActive);
         if (vendor is null) return Results.BadRequest(new { message = "Select an active vendor." });
         var email = input.Email?.Trim().ToLowerInvariant() ?? "";
@@ -130,7 +130,7 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> AddChecklistItem(int id, ChecklistCreateInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor?.Role != UserRole.SuperAdmin) return Results.Forbid();
+        if (actor?.Role != UserRole.SuperAdmin) return ApiResults.Forbidden();
         var vendor = await db.Vendors.FirstOrDefaultAsync(v => v.Id == id);
         if (vendor is null) return Results.NotFound();
         var phase = NormalizePhase(input.Phase);
@@ -147,7 +147,7 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> DeleteChecklistItem(int id, int actingUserId, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == actingUserId && u.IsActive);
-        if (actor?.Role != UserRole.SuperAdmin) return Results.Forbid();
+        if (actor?.Role != UserRole.SuperAdmin) return ApiResults.Forbidden();
         var item = await db.VendorOnboardingChecklists.Include(c => c.Vendor).FirstOrDefaultAsync(c => c.Id == id);
         if (item is null) return Results.NotFound();
         if (item.Vendor is null || IsPhaseLocked(item.Vendor, item.Phase)) return Results.Conflict(new { message = "This onboarding phase is locked." });
@@ -159,7 +159,7 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> ApprovePhase1(int id, ActingUserInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor?.Role != UserRole.SuperAdmin) return Results.Forbid();
+        if (actor?.Role != UserRole.SuperAdmin) return ApiResults.Forbidden();
         var vendor = await db.Vendors.FindAsync(id);
         if (vendor is null) return Results.NotFound();
         if (vendor.Phase1ApprovedAt.HasValue) return Results.Conflict(new { message = "Phase 1 is already approved." });
@@ -172,7 +172,7 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> CompleteOnboarding(int id, ActingUserInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor?.Role != UserRole.SuperAdmin) return Results.Forbid();
+        if (actor?.Role != UserRole.SuperAdmin) return ApiResults.Forbidden();
         var vendor = await db.Vendors.FindAsync(id);
         if (vendor is null) return Results.NotFound();
         if (!vendor.Phase1ApprovedAt.HasValue) return Results.Conflict(new { message = "Approve Phase 1 before finalizing the vendor." });
@@ -186,14 +186,14 @@ internal static class ApiConsoleEndpoints
     private static async Task<IResult> AssignTicket(int id, TicketAssignInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor is null || actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator)) return Results.Forbid();
+        if (actor is null || actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator)) return ApiResults.Forbidden();
         var ticket = await db.ServiceTickets.Include(t => t.Asset).FirstOrDefaultAsync(t => t.Id == id);
         if (ticket is null) return Results.NotFound();
         if (ticket.Status == TicketStatus.Closed) return Results.Conflict(new { message = "Closed tickets cannot be assigned." });
-        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId && ticket.RaisedByUserId != actor.Id) return Results.Forbid();
+        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId && ticket.RaisedByUserId != actor.Id) return ApiResults.Forbidden();
         var tech = await db.Users.Include(u => u.Vendor).FirstOrDefaultAsync(u => u.Id == input.TechnicianId && u.Role == UserRole.Technician && u.IsActive);
         if (tech is null) return Results.BadRequest(new { message = "Select an active technician." });
-        if (actor.Role == UserRole.VendorAdmin && tech.VendorId != actor.VendorId) return Results.Forbid();
+        if (actor.Role == UserRole.VendorAdmin && tech.VendorId != actor.VendorId) return ApiResults.Forbidden();
         if (actor.Role == UserRole.ServiceCoordinator && ticket.OwnerCoordinatorId.HasValue && ticket.OwnerCoordinatorId != actor.Id) return Results.Conflict(new { message = "Only the ticket owner can assign this ticket." });
         var oldTechId = ticket.AssignedTechnicianId; var now = DateTime.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -222,13 +222,13 @@ internal static class ApiConsoleEndpoints
     public static async Task<IResult> UpdateTicketStatus(int id, TicketStatusInput input, HvacDbContext db)
     {
         var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.ActingUserId && u.IsActive);
-        if (actor is null) return Results.Forbid();
+        if (actor is null) return ApiResults.Forbidden();
         var ticket = await db.ServiceTickets.FirstOrDefaultAsync(t => t.Id == id);
         if (ticket is null) return Results.NotFound();
         var canEdit = actor.Role == UserRole.SuperAdmin || actor.Role == UserRole.Technician && ticket.AssignedTechnicianId == actor.Id ||
             actor.Role == UserRole.VendorAdmin && (ticket.VendorId == actor.VendorId || ticket.VendorId == null) ||
             actor.Role == UserRole.ServiceCoordinator && (ticket.OwnerCoordinatorId == actor.Id || ticket.OwnerCoordinatorId == null);
-        if (!canEdit) return Results.Forbid();
+        if (!canEdit) return ApiResults.Forbidden();
         var next = input.Status;
         var allowed = actor.Role switch
         {
@@ -240,7 +240,7 @@ internal static class ApiConsoleEndpoints
         if (!allowed) return Results.BadRequest(new { message = "This role cannot set the requested ticket status." });
         if (ticket.Status == TicketStatus.Closed || (int)next < (int)ticket.Status || (int)next > (int)ticket.Status + 1)
             return Results.Conflict(new { message = "Ticket status must follow the forward lifecycle one step at a time. Use the reopen action for closed tickets." });
-        if (next == TicketStatus.Closed && actor.Role is not (UserRole.ServiceCoordinator or UserRole.SuperAdmin)) return Results.Forbid();
+        if (next == TicketStatus.Closed && actor.Role is not (UserRole.ServiceCoordinator or UserRole.SuperAdmin)) return ApiResults.Forbidden();
         var notes = input.ResolutionNotes?.Trim();
         if (next == TicketStatus.Resolved && (string.IsNullOrWhiteSpace(notes) || notes.Length < 5 || notes.Length > 5000)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["resolutionNotes"] = ["Resolution notes must be 5–5000 characters."] });
         var previousTech = ticket.AssignedTechnicianId; var previousStatus = ticket.Status; var now = DateTime.UtcNow;

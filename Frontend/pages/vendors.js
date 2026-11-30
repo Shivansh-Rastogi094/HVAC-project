@@ -49,6 +49,7 @@ function getVendorPagination() {
 
 window.Pages["vendors"] = function() {
     getVendorPagination();
+    const isSuperAdmin = Auth.getCurrentUser()?.roleKey === "superadmin";
     const rows =  vendorPageRows.map(c => [
         `<b>${escapeVendorHtml(c.name)}</b>`,
         `<code>${escapeVendorHtml(c.id)}</code>`,
@@ -57,6 +58,7 @@ window.Pages["vendors"] = function() {
         escapeVendorHtml(c.phase),
         UI.progress(escapeVendorHtml(c.progress)),
         UI.badge(c.status),
+        ...(isSuperAdmin ? [`<button class="btn small" onclick="openAddVendorAdminModal('${escapeVendorHtml(c.id)}')">+ Admin Login</button>`] : []),
     ]);
 
     return `
@@ -79,7 +81,7 @@ window.Pages["vendors"] = function() {
                 </div>
             </div>
 
-            ${UI.table(["Vendor Name", "Code", "Territory Region", "Serviced Locations", "Onboarding Phase", "Readiness", "Status"], rows)}
+            ${UI.table(["Vendor Name", "Code", "Territory Region", "Serviced Locations", "Onboarding Phase", "Readiness", "Status", ...(isSuperAdmin ? ["Actions"] : [])], rows)}
 
             ${UI.pagination(vendorPagination.getPageInfo(), "vendors")}
             
@@ -180,5 +182,56 @@ async function saveNewVendor() {
     if (!App.refreshPagination("vendors", Store.vendors)) Router.loadCurrentPage();
 }
 
+function openAddVendorAdminModal(vendorCode) {
+    const vendor = Store.vendors.find(v => v.id === vendorCode);
+    const modal = document.getElementById("modalContainer");
+    if (!modal || !vendor) return;
+    modal.innerHTML = `
+        <div class="modal-overlay">
+            <div class="modal">
+                <div class="modal-header">
+                    <h2>Add Vendor Admin · ${escapeVendorHtml(vendor.name)}</h2>
+                    <button class="close-btn" onclick="App.closeModal()">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-grid">
+                        <div class="form-group"><label for="extraAdminFirst">First Name*</label><input id="extraAdminFirst" required></div>
+                        <div class="form-group"><label for="extraAdminLast">Last Name*</label><input id="extraAdminLast" required></div>
+                        <div class="form-group"><label for="extraAdminEmail">Login Email*</label><input id="extraAdminEmail" type="email" required></div>
+                        <div class="form-group"><label for="extraAdminPassword">Initial Password*</label><input id="extraAdminPassword" type="password" minlength="8" required>
+                            <small style="color:#64748b">At least 8 characters with upper, lower, digit and special character.</small></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn" onclick="App.closeModal()">Cancel</button>
+                    <button class="btn primary" onclick="saveVendorAdmin('${escapeVendorHtml(vendor.id)}')">Create Admin Login</button>
+                </div>
+            </div>
+        </div>`;
+    modal.style.display = "flex";
+}
+
+async function saveVendorAdmin(vendorCode) {
+    const vendor = Store.vendors.find(v => v.id === vendorCode);
+    if (!vendor) return;
+    const payload = {
+        actingUserId: Auth.getCurrentUser()?.id,
+        firstName: document.getElementById("extraAdminFirst").value.trim(),
+        lastName: document.getElementById("extraAdminLast").value.trim(),
+        email: document.getElementById("extraAdminEmail").value.trim(),
+        password: document.getElementById("extraAdminPassword").value
+    };
+    try {
+        await HvacApi.createVendorAdmin(vendor.dbId, payload);
+    } catch (error) {
+        App.showToast(error.message || "Could not create vendor admin.", "error");
+        return;
+    }
+    App.closeModal();
+    App.showToast(`Vendor Admin login created for ${vendor.name}.`, "success");
+}
+
 window.openCreateVendorModal = openCreateVendorModal;
 window.saveNewVendor = saveNewVendor;
+window.openAddVendorAdminModal = openAddVendorAdminModal;
+window.saveVendorAdmin = saveVendorAdmin;

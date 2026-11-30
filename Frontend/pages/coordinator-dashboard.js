@@ -19,7 +19,7 @@ window.Pages["coordinator-dashboard"] = function() {
     const queueRows = Store.tickets
         .filter(t => t.status !== "Closed")
         .map(t => [
-            `<b>${t.id}</b>`,
+            `<a href="#" onclick="App.openTicketDetail('${t.id}'); return false;"><b>${t.id}</b></a><br><small style="color:${t.ownerCoordinatorName ? '#64748b' : '#b45309'}">${t.ownerCoordinatorName ? 'Owner: ' + t.ownerCoordinatorName : 'Unclaimed'}</small>`,
             `<b>${t.customerName}</b><br><small style="color:#64748b">${t.locationName}</small>`,
             `<span title="${t.description}">${t.title}</span>`,
             UI.badge(t.priority),
@@ -29,12 +29,19 @@ window.Pages["coordinator-dashboard"] = function() {
             `<b>${t.technicianName}</b>`
         ]);
 
+    // Follow-ups are derived from live tickets, most urgent first.
+    const me = Auth.getCurrentUser()?.id;
+    const active = Store.tickets.filter(t => t.status !== "Closed");
     const followUps = [
-        { title: "Escalate Breached Ticket TKT-2408", desc: "Pacific Climate Services response overdue by 2h 15m on AHU-00182", tag: "Urgent", badgeType: "red" },
-        { title: "Confirm Technician Arrival for TKT-2410", desc: "Critical refrigeration rack alarm at Oakland store #14. Due in 1h 15m", tag: "Critical", badgeType: "red" },
-        { title: "Follow-up on Condensate Leak TKT-2409", desc: "Jordan Patel dispatched to Bellevue Medical Plaza (At Risk)", tag: "Due Soon", badgeType: "amber" },
-        { title: "Verify Resolution Notes on TKT-2407", desc: "Morgan Diaz submitted closure report for Daikin RTU vibration", tag: "Review", badgeType: "blue" }
-    ];
+        ...active.filter(t => t.slaState === "Breached" && t.status !== "Resolved").map(t => ({ id: t.id,
+            title: `Escalate breached ticket ${t.id}`, desc: `${t.title} · ${t.locationName} · was due ${t.slaDueText}`, tag: "Urgent", badgeType: "red" })),
+        ...active.filter(t => t.slaState === "At Risk" && t.status !== "Resolved").map(t => ({ id: t.id,
+            title: `Follow up on ${t.id}`, desc: `${t.title} · ${t.technicianName} · due ${t.slaDueText}`, tag: "Due Soon", badgeType: "amber" })),
+        ...active.filter(t => !t.ownerCoordinatorId).map(t => ({ id: t.id,
+            title: `Claim and dispatch ${t.id}`, desc: `${t.priority} · ${t.title} · ${t.locationName}`, tag: "Unclaimed", badgeType: "amber" })),
+        ...active.filter(t => t.status === "Resolved" && t.ownerCoordinatorId === me).map(t => ({ id: t.id,
+            title: `Review and close ${t.id}`, desc: `${t.technicianName} resolved: ${t.resolutionNotes || t.title}`, tag: "Review", badgeType: "blue" }))
+    ].slice(0, 6);
 
     return `
         <div class="callout warning" style="margin-bottom: 20px;">
@@ -65,10 +72,11 @@ window.Pages["coordinator-dashboard"] = function() {
                     </div>
                 </div>
                 <div class="list">
+                    ${followUps.length === 0 ? `<div class="list-row"><div><b>Nothing needs attention</b><small>No breached, at-risk, unclaimed or resolved tickets waiting on you.</small></div></div>` : ""}
                     ${followUps.map(f => `
                         <div class="list-row">
                             <div>
-                                <b>${f.title}</b>
+                                <b><a href="#" onclick="App.openTicketDetail('${f.id}'); return false;">${f.title}</a></b>
                                 <small>${f.desc}</small>
                             </div>
                             <span class="badge ${f.badgeType}">${f.tag}</span>

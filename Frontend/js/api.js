@@ -21,8 +21,12 @@
         signup: payload => request("/auth/signup", { method: "POST", body: JSON.stringify(payload) }),
         me: id => request(`/auth/me/${id}`),
         dashboard: () => request("/dashboard/summary"),
-        vendors: () => request("/vendors"), customers: () => request("/customers"), brandAccounts: () => request("/brand-accounts"),
-        locations: () => request("/locations"), assets: () => request("/assets"),
+        vendors: () => request("/vendors"),
+        // These lists are scoped by the API to what the acting user may see (an end user only gets their own company).
+        customers: actingUserId => request(`/customers?actingUserId=${encodeURIComponent(actingUserId || "")}`),
+        brandAccounts: actingUserId => request(`/brand-accounts?actingUserId=${encodeURIComponent(actingUserId || "")}`),
+        locations: actingUserId => request(`/locations?actingUserId=${encodeURIComponent(actingUserId || "")}`),
+        assets: actingUserId => request(`/assets?actingUserId=${encodeURIComponent(actingUserId || "")}`),
         tickets: filters => {
             const query = new URLSearchParams(Object.entries(filters || {}).filter(([, value]) => value !== null && value !== undefined && value !== ""));
             const serialized = query.toString();

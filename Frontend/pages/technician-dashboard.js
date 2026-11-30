@@ -5,35 +5,39 @@ window.Pages = window.Pages || {};
 
 
 window.Pages["technician-dashboard"] = function() {
-    const user = Auth.getCurrentUser();
-    const techName = user && user.roleKey === "technician" ? user.name : "Casey Reed";
-    const techId = user && user.employeeId ? user.employeeId : "TECH-104";
-    const spec = user && user.specialization ? user.specialization : "Commercial HVAC & Refrigeration Specialist";
+    const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const user = Auth.getCurrentUser() || {};
+    const techName = user.name || "Technician";
+    const techId = user.employeeId || "Not set";
+    const spec = user.specialization || "General";
+    const vendorName = user.vendorName || "Independent";
 
-
-    const firstName = techName.split(" ")[0];
-    const myTickets = Store.tickets.filter(t => t.technicianId === techId || (t.technicianName || "").includes(firstName));
+    // Tickets assigned to the signed-in technician (the API already scopes the list to them).
+    const myTickets = Store.tickets.filter(t => t.technicianDbId === user.id);
     const inProgress = myTickets.filter(t => t.status === "In Progress");
-    const assigned = myTickets.filter(t => t.status === "Assigned");
     const completed = myTickets.filter(t => t.status === "Resolved" || t.status === "Closed");
+    const openTickets = myTickets.filter(t => t.status !== "Resolved" && t.status !== "Closed");
 
+    // Access details for the sites of the technician's open jobs.
+    const siteIds = [...new Set(openTickets.map(t => t.siteId))];
+    const mySites = Store.locations.filter(l => siteIds.includes(l.id));
 
     const kpiItems = [
         ["My Assigned Jobs", myTickets.length, "Total assigned work", "▤"],
         ["Currently In Progress", inProgress.length, "Active field tasks", "⚒"],
-        ["Due Today", myTickets.filter(t => t.slaState === "At Risk" || t.slaState === "Breached").length, "High priority jobs", "!"],
-        ["Completed Recently", completed.length, "Resolved tickets", "✓"]
+        ["SLA At Risk / Breached", openTickets.filter(t => t.slaState === "At Risk" || t.slaState === "Breached").length, "High priority jobs", "!"],
+        ["Completed", completed.length, "Resolved or closed tickets", "✓"]
     ];
 
 
     return `
         <article class="card" style="margin-bottom: 20px;">
             <div class="profile-strip" style="border-bottom: none; margin-bottom: 0; padding-bottom: 0;">
-                <div class="profile-avatar">${techName.split(" ").map(n=>n[0]).join("")}</div>
+                <div class="profile-avatar">${esc(techName.split(" ").map(n => n[0]).join("").slice(0, 2))}</div>
                 <div>
-                    <h2>${techName}</h2>
-                    <p>${spec} · Pacific Climate Services</p>
-                    <small>Employee ID: <b>${techId}</b> · Assigned Territory: San Jose & Oakland Bay Area</small>
+                    <h2>${esc(techName)}</h2>
+                    <p>${esc(spec)} · ${esc(vendorName)}</p>
+                    <small>Employee ID: <b>${esc(techId)}</b></small>
                 </div>
             </div>
         </article>
@@ -52,12 +56,13 @@ window.Pages["technician-dashboard"] = function() {
 
 
             <div style="display: flex; flex-direction: column; gap: 14px;">
+                ${myTickets.length === 0 ? `<article class="card"><p style="color:#64748b">No tickets are assigned to you yet.</p></article>` : ""}
                 ${myTickets.map(t => `
                     <article class="card" style="border-left: 5px solid ${t.slaState === 'Breached' ? '#ef4444' : t.slaState === 'At Risk' ? '#f59e0b' : '#3b82f6'};">
                         <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px;">
                             <div>
-                                <span style="font-size: 11px; font-weight: 700; color: #64748b;">${t.id} · ${t.locationName}</span>
-                                <h3 style="font-size: 17px; margin-top: 2px;">${t.title}</h3>
+                                <span style="font-size: 11px; font-weight: 700; color: #64748b;">${esc(t.id)} · ${esc(t.locationName)}</span>
+                                <h3 style="font-size: 17px; margin-top: 2px;">${esc(t.title)}</h3>
                             </div>
                             <div style="display: flex; gap: 6px;">
                                 ${UI.badge(t.priority)}
@@ -68,37 +73,37 @@ window.Pages["technician-dashboard"] = function() {
 
 
                         <p style="font-size: 13px; color: #475569; margin-bottom: 12px; line-height: 1.5;">
-                            <b>Reported Issue:</b> ${t.description}
+                            <b>Reported Issue:</b> ${esc(t.description)}
                         </p>
 
 
                         <div class="info-grid" style="margin-bottom: 14px; background: #f8fafc;">
                             <div class="info-item">
                                 <small>Equipment Unit</small>
-                                <strong>${t.assetName} (${t.assetId})</strong>
+                                <strong>${esc(t.assetName)} (${esc(t.assetId)})</strong>
                             </div>
                             <div class="info-item">
                                 <small>Target SLA</small>
-                                <strong>${t.slaDueText}</strong>
+                                <strong>${esc(t.slaDueText)}</strong>
                             </div>
                             <div class="info-item">
                                 <small>Reported By</small>
-                                <strong>${t.raisedBy}</strong>
+                                <strong>${esc(t.raisedBy)}</strong>
                             </div>
                         </div>
 
 
                         <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #e2e8f0; padding-top: 12px;">
                             <div style="font-size: 12px; color: #64748b;">
-                                Created: ${t.createdAt}
+                                Created: ${esc(t.createdAt)}
                             </div>
                             <div style="display: flex; gap: 8px;">
-                                <button class="btn" onclick="App.openTicketDetail('${t.id}')">View Details & Comments</button>
+                                <button class="btn" onclick="App.openTicketDetail('${esc(t.id)}')">View Details & Comments</button>
                                 ${t.status === 'Assigned' ? `
-                                    <button class="btn primary" onclick="App.startTicketWork('${t.id}')">Start Work</button>
+                                    <button class="btn primary" onclick="App.startTicketWork('${esc(t.id)}')">Start Work</button>
                                 ` : ''}
                                 ${t.status === 'In Progress' ? `
-                                    <button class="btn primary" onclick="App.openResolveModal('${t.id}')">Submit Resolution</button>
+                                    <button class="btn primary" onclick="App.openResolveModal('${esc(t.id)}')">Submit Resolution</button>
                                 ` : ''}
                             </div>
                         </div>
@@ -113,26 +118,19 @@ window.Pages["technician-dashboard"] = function() {
                 <div class="card-title">
                     <div>
                         <h3>Assigned Customer Site Access Details</h3>
-                        <p>Access codes, rooftop entrance guidelines, and security check-ins.</p>
+                        <p>Access instructions and on-site contacts for the sites of your open jobs.</p>
                     </div>
                 </div>
                 <div class="list">
-                    <div class="list-row">
-                        <div>
-                            <b>Apex Retail — San Jose HQ</b>
-                            <small>450 Market Street · Check in at lobby desk for service elevator badge to roof plant.</small>
+                    ${mySites.length === 0 ? `<div class="list-row"><div><small>No open jobs, so no site access details to show.</small></div></div>` : ""}
+                    ${mySites.map(s => `
+                        <div class="list-row">
+                            <div>
+                                <b>${esc(s.customerName)} — ${esc(s.name)}</b>
+                                <small>${esc(s.address)} · ${esc(s.accessNotes)}</small>
+                            </div>
                         </div>
-
-
-                    </div>
-                    <div class="list-row">
-                        <div>
-                            <b>Apex Retail — Oakland Store #14</b>
-                            <small>120 Broadway · Roof hatch through stockroom B. Keylock combination: 4821.</small>
-                        </div>
-
-
-                    </div>
+                    `).join("")}
                 </div>
             </article>
         </div>

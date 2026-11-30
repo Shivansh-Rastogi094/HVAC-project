@@ -1,164 +1,198 @@
 /**
- * Page: Ticket Detail & Technician Comment Thread (PB-007, PB-009)
+ * Page: Ticket Detail, Dispatch Actions & Comment Thread (PB-007, PB-009)
+ * Open with App.openTicketDetail(ticketNumber); the selected ticket is kept in Store.selectedTicketId.
  */
 window.Pages = window.Pages || {};
 
-window.Pages["ticket-detail"] = function(ticketId = "TKT-2408") {
-    const ticket = Store.tickets.find(t => t.id === ticketId) || Store.tickets[0];
-    const comments = Store.ticketComments.filter(c => c.ticketId === ticket.id);
+const TicketDetail = (() => {
+    const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const statuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];
 
+    /** What the signed-in user may do on this ticket (mirrors the API rules). */
+    function permissions(ticket, user) {
+        const role = user?.roleKey;
+        const closed = ticket.status === "Closed";
+        const owner = ticket.ownerCoordinatorId;
+        const isOwner = owner && owner === user?.id;
+        const coordinatorCanEdit = role === "coordinator" && (!owner || isOwner);
+        const next = statuses[statuses.indexOf(ticket.status) + 1];
+        let nextStatus = null;
+        if (!closed && next && next !== "Assigned") {
+            if (role === "technician" && ticket.technicianDbId === user?.id && ["In Progress", "Resolved"].includes(next)) nextStatus = next;
+            if ((role === "superadmin" || coordinatorCanEdit)) nextStatus = next;
+            if (role === "vendoradmin" && next !== "Closed") nextStatus = next;
+        }
+        return {
+            canClaim: !closed && !owner && (role === "coordinator" || role === "superadmin"),
+            canTakeover: !closed && owner && !isOwner && role === "coordinator",
+            canAssign: !closed && (role === "superadmin" || role === "vendoradmin" || coordinatorCanEdit),
+            canReopen: closed && role === "enduser",
+            canInternal: role !== "enduser",
+            nextStatus
+        };
+    }
+
+    async function loadSuggestions(ticketId) {
+        const select = document.getElementById("assignTechSelect");
+        if (!select) return;
+        try {
+            const techs = await Store.getTechnicianSuggestions(ticketId);
+            if (!techs.length) { select.innerHTML = `<option value="">No active technicians available</option>`; return; }
+            select.innerHTML = techs.map((t, i) => `<option value="${t.id}">${i === 0 ? "★ " : ""}${esc(t.firstName)} ${esc(t.lastName)} · ${esc(t.vendorName || "Independent")} · ${esc(t.specialisation || "General")}${t.isSpecialisationMatch ? " (best fit)" : ""} · ${t.activeJobs} active · ${esc(t.availability)}</option>`).join("");
+            document.getElementById("assignTechBtn")?.removeAttribute("disabled");
+        } catch (error) {
+            select.innerHTML = `<option value="">${esc(error.message || "Could not load technicians")}</option>`;
+        }
+    }
+
+    async function run(action, successMessage) {
+        try {
+            await action();
+            App.showToast(successMessage, "success");
+            Router.loadCurrentPage();
+        } catch (error) {
+            App.showToast(error.message || "Action failed.", "error");
+        }
+    }
+
+    return {
+        esc, permissions, loadSuggestions,
+        claim: id => run(() => Store.claimTicket(id), "Ticket claimed. You are now the owner."),
+        takeover(id) {
+            const reason = (document.getElementById("takeoverReason")?.value || "").trim();
+            if (reason.length < 5) { App.showToast("Enter a takeover reason of at least 5 characters.", "error"); return; }
+            run(() => Store.takeoverTicket(id, reason), "Ticket ownership transferred to you.");
+        },
+        assign(id) {
+            const techId = document.getElementById("assignTechSelect")?.value;
+            if (!techId) { App.showToast("Select a technician to assign.", "error"); return; }
+            run(() => Store.assignTicket(id, techId), "Technician assigned.");
+        },
+        advance(id, next) {
+            if (next === "Resolved") { App.openResolveModal(id); return; }
+            const message = (document.getElementById("updateStatusMsg")?.value || "").trim();
+            run(() => Store.updateTicketStatus(id, next, message), `Ticket moved to ${next}.`);
+        },
+        reopen(id) {
+            const ticket = Store.tickets.find(t => t.id === id);
+            run(async () => { await HvacApi.reopenTicket(ticket.dbId, Auth.getCurrentUser()?.id); await Store.loadFromApi(); }, "Ticket reopened.");
+        }
+    };
+})();
+window.TicketDetail = TicketDetail;
+
+window.Pages["ticket-detail"] = function () {
+    const esc = TicketDetail.esc;
+    const ticket = Store.tickets.find(t => t.id === Store.selectedTicketId);
+    if (!ticket) {
+        return `<article class="card" style="padding:24px"><h3>Ticket not found</h3>
+            <p>It may not be visible to your role.</p><a href="#" onclick="App.navigate('tickets'); return false;">← Back to Ticket Register</a></article>`;
+    }
+    const user = Auth.getCurrentUser();
+    const can = TicketDetail.permissions(ticket, user);
+    const comments = Store.ticketComments.filter(c => c.ticketId === ticket.id);
     const statuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];
     const currentIndex = statuses.indexOf(ticket.status);
+    if (can.canAssign) setTimeout(() => TicketDetail.loadSuggestions(ticket.id), 0);
+
+    const dispatchPanel = (can.canClaim || can.canTakeover || can.canAssign) ? `
+        <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; margin-bottom: 16px;">
+            <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 12px;">Dispatch</h4>
+            ${can.canClaim ? `<button class="btn primary" onclick="TicketDetail.claim('${esc(ticket.id)}')">Claim Ticket</button>` : ""}
+            ${can.canTakeover ? `
+                <div class="field"><label>Take over from ${esc(ticket.ownerCoordinatorName)} (reason required)</label>
+                    <input id="takeoverReason" placeholder="e.g. Original coordinator is off shift"></div>
+                <button class="btn" style="margin-top:8px" onclick="TicketDetail.takeover('${esc(ticket.id)}')">Take Over Ticket</button>` : ""}
+            ${can.canAssign ? `
+                <div class="field" style="margin-top:12px"><label>${ticket.technicianDbId ? "Reassign" : "Assign"} technician (ranked by best fit, then workload)</label>
+                    <select id="assignTechSelect"><option value="">Loading technicians…</option></select></div>
+                <button class="btn primary" id="assignTechBtn" disabled style="margin-top:8px" onclick="TicketDetail.assign('${esc(ticket.id)}')">${ticket.technicianDbId ? "Reassign" : "Assign"} Technician</button>` : ""}
+        </div>` : "";
+
+    const statusPanel = can.nextStatus || can.canReopen ? `
+        <div style="border-top: 1px solid #e2e8f0; padding-top: 16px;">
+            <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 12px;">Workflow</h4>
+            ${can.nextStatus && can.nextStatus !== "Resolved" ? `<div class="field"><label>Activity note (optional, posted as a comment)</label>
+                <input id="updateStatusMsg" placeholder="e.g. On site, starting diagnostics"></div>` : ""}
+            <div style="display:flex; gap:8px; margin-top:12px;">
+                ${can.nextStatus ? `<button class="btn primary" onclick="TicketDetail.advance('${esc(ticket.id)}','${can.nextStatus}')">${can.nextStatus === "Resolved" ? "Resolve (add notes)" : `Move to ${can.nextStatus}`}</button>` : ""}
+                ${can.canReopen ? `<button class="btn primary" onclick="TicketDetail.reopen('${esc(ticket.id)}')">Reopen Ticket</button>` : ""}
+            </div>
+        </div>` : (ticket.status === "Open" && !ticket.ownerCoordinatorId ? `<p style="font-size:12px;color:#64748b">Waiting for a coordinator to claim and assign a technician.</p>` : "");
 
     return `
         <div style="margin-bottom: 16px;">
-            <a href="#" onclick="App.navigate('tickets'); return false;" style="font-size: 13px; color: var(--text-muted); text-decoration: none;">
-                ← Back to Ticket Register
-            </a>
+            <a href="#" onclick="App.navigate('tickets'); return false;" style="font-size: 13px; color: var(--text-muted); text-decoration: none;">← Back to Ticket Register</a>
         </div>
 
-        <!-- LIFECYCLE STEPPER -->
         <div class="stepper" style="margin-bottom: 20px;">
-            ${statuses.map((s, idx) => `
-                <div class="step ${idx < currentIndex ? 'done' : idx === currentIndex ? 'active' : ''}">
-                    ${idx < currentIndex ? '✓ ' : ''}${idx + 1} · ${s}
-                </div>
-            `).join("")}
+            ${statuses.map((s, idx) => `<div class="step ${idx < currentIndex ? 'done' : idx === currentIndex ? 'active' : ''}">${idx < currentIndex ? '✓ ' : ''}${idx + 1} · ${s}</div>`).join("")}
         </div>
 
         <div class="grid two-col">
-            <!-- LEFT COLUMN: TICKET DETAILS -->
             <article class="card">
                 <div class="card-title">
                     <div>
-                        <span style="font-size: 12px; font-weight: 700; color: #64748b;">${ticket.id} · ${ticket.vendorName}</span>
-                        <h2 style="font-size: 20px; margin-top: 4px;">${ticket.title}</h2>
+                        <span style="font-size: 12px; font-weight: 700; color: #64748b;">${esc(ticket.id)} · ${esc(ticket.vendorName || "No vendor yet")}</span>
+                        <h2 style="font-size: 20px; margin-top: 4px;">${esc(ticket.title)}</h2>
                     </div>
-                    <div style="display: flex; gap: 6px;">
-                        ${UI.badge(ticket.priority)}
-                        ${UI.badge(ticket.slaState)}
-                        ${UI.badge(ticket.status)}
-                    </div>
+                    <div style="display: flex; gap: 6px;">${UI.badge(ticket.priority)}${UI.badge(ticket.slaState)}${UI.badge(ticket.status)}</div>
                 </div>
 
                 <div class="info-grid">
-                    <div class="info-item">
-                        <small>Customer Enterprise</small>
-                        <strong>${ticket.customerName}</strong>
-                    </div>
-                    <div class="info-item">
-                        <small>Facility Location</small>
-                        <strong>${ticket.locationName}</strong>
-                    </div>
-                    <div class="info-item">
-                        <small>HVAC Equipment Unit</small>
-                        <strong>${ticket.assetName}</strong>
-                    </div>
-                    <div class="info-item">
-                        <small>Assigned Technician</small>
-                        <strong>${ticket.technicianName}</strong>
-                    </div>
-                    <div class="info-item">
-                        <small>SLA Target Countdown</small>
-                        <strong style="color: ${ticket.slaState === 'Breached' ? '#ef4444' : ticket.slaState === 'At Risk' ? '#f59e0b' : '#15803d'}">
-                            ${ticket.slaDueText}
-                        </strong>
-                    </div>
-                    <div class="info-item">
-                        <small>Created Timestamp</small>
-                        <strong>${ticket.createdAt}</strong>
-                    </div>
+                    <div class="info-item"><small>Customer</small><strong>${esc(ticket.customerName)}</strong></div>
+                    <div class="info-item"><small>Location</small><strong>${esc(ticket.locationName)}</strong></div>
+                    <div class="info-item"><small>Equipment</small><strong>${esc(ticket.assetId)} · ${esc(ticket.assetName)}</strong></div>
+                    <div class="info-item"><small>Owner / Dispatcher</small><strong>${ticket.ownerCoordinatorName ? `${esc(ticket.ownerCoordinatorName)}<br><small>claimed ${esc(ticket.claimedAt)}</small>` : "Unclaimed"}</strong></div>
+                    <div class="info-item"><small>Assigned Technician</small><strong>${esc(ticket.technicianName)}</strong></div>
+                    <div class="info-item"><small>Resolution Due</small><strong style="color: ${ticket.slaState === 'Breached' ? '#ef4444' : ticket.slaState === 'At Risk' ? '#f59e0b' : '#15803d'}">${esc(ticket.slaDueText)}</strong></div>
+                    <div class="info-item"><small>Raised By</small><strong>${esc(ticket.raisedBy)}</strong></div>
+                    <div class="info-item"><small>Created</small><strong>${esc(ticket.createdAt)}</strong></div>
                 </div>
 
                 <div style="margin-bottom: 20px;">
-                    <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 6px;">Reported Issue Description</h4>
-                    <p style="font-size: 13px; line-height: 1.6; color: #334155; background: #f8fafc; padding: 12px; border-radius: 4px; border: 1px solid #e2e8f0;">
-                        ${ticket.description}
-                    </p>
+                    <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 6px;">Reported Issue</h4>
+                    <p style="font-size: 13px; line-height: 1.6; color: #334155; background: #f8fafc; padding: 12px; border-radius: 4px; border: 1px solid #e2e8f0;">${esc(ticket.description)}</p>
                 </div>
 
                 ${ticket.resolutionNotes ? `
                     <div style="margin-bottom: 20px;">
-                        <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 6px; color: #15803d;">Work Performed & Closure Notes</h4>
-                        <p style="font-size: 13px; line-height: 1.6; color: #1e293b; background: #f0fdf4; padding: 12px; border-radius: 4px; border: 1px solid #bbf7d0;">
-                            ${ticket.resolutionNotes}
-                        </p>
-                    </div>
-                ` : ''}
+                        <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 6px; color: #15803d;">Resolution Notes</h4>
+                        <p style="font-size: 13px; line-height: 1.6; color: #1e293b; background: #f0fdf4; padding: 12px; border-radius: 4px; border: 1px solid #bbf7d0;">${esc(ticket.resolutionNotes)}</p>
+                    </div>` : ''}
 
-                <!-- STATUS UPDATE FORM -->
-                <div style="border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                    <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 12px;">Quick Status & Workflow Update</h4>
-                    
-                    <div class="form-grid">
-                        <div class="field">
-                            <label>Update Status to</label>
-                            <select id="updateStatusSelect">
-                                <option value="In Progress" ${ticket.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
-                                <option value="Resolved" ${ticket.status === 'Resolved' ? 'selected' : ''}>Resolved (Complete)</option>
-                                <option value="Closed" ${ticket.status === 'Closed' ? 'selected' : ''}>Closed (Final Sign-off)</option>
-                                <option value="Assigned" ${ticket.status === 'Assigned' ? 'selected' : ''}>Assigned</option>
-                            </select>
-                        </div>
-                        <div class="field">
-                            <label>Status Message / Activity</label>
-                            <input id="updateStatusMsg" placeholder="e.g. Filter replaced; testing static pressures">
-                        </div>
-                    </div>
-
-                    <div style="display: flex; gap: 8px; margin-top: 14px;">
-                        <button class="btn primary" onclick="App.handleSaveStatusUpdate('${ticket.id}')">Apply Status Update</button>
-                        ${ticket.status !== 'Closed' ? `
-                            <button class="btn" onclick="App.openResolveModal('${ticket.id}')">Submit Resolution Notes</button>
-                        ` : ''}
-                    </div>
-                </div>
+                ${dispatchPanel}
+                ${statusPanel}
             </article>
 
-            <!-- RIGHT COLUMN: INTERACTIVE TECHNICIAN COMMENT THREAD -->
             <article class="card">
                 <div class="card-title">
-                    <div>
-                        <h3>Technician & Dispatch Comment Thread</h3>
-                        <p>Field updates, diagnostic findings, and operational coordination.</p>
-                    </div>
+                    <div><h3>Comment Thread</h3><p>Field updates, diagnostic findings, and dispatch coordination.</p></div>
                 </div>
-
                 <div class="comment-thread" id="commentThreadBox">
-                    ${comments.length === 0 ? `
-                        <div style="padding: 20px; text-align: center; color: #94a3b8; font-size: 13px;">
-                            No comments posted yet. Add the first update below.
-                        </div>
-                    ` : comments.map(c => `
+                    ${comments.length === 0 ? `<div style="padding: 20px; text-align: center; color: #94a3b8; font-size: 13px;">No comments yet.</div>` :
+                    comments.map(c => `
                         <div class="comment-item">
                             <div class="comment-header">
-                                <span class="comment-author">
-                                    ${c.author} 
-                                    <span class="badge ${c.role === 'Technician' ? 'green' : 'blue'}" style="font-size:9px; padding:2px 5px;">${c.role}</span>
+                                <span class="comment-author">${esc(c.author)}
+                                    <span class="badge ${c.role === 'Technician' ? 'green' : 'blue'}" style="font-size:9px; padding:2px 5px;">${esc(c.role)}</span>
                                     ${c.isInternal ? '<span class="badge purple" style="font-size:9px; padding:2px 5px;">Internal Only</span>' : ''}
                                 </span>
-                                <span class="comment-time">${c.time}</span>
+                                <span class="comment-time">${esc(c.time)}</span>
                             </div>
-                            <div class="comment-body">${c.text}</div>
-                        </div>
-                    `).join("")}
+                            <div class="comment-body">${esc(c.text)}</div>
+                        </div>`).join("")}
                 </div>
-
-                <!-- ADD COMMENT BOX -->
                 <div class="comment-box-input">
-                    <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 6px;">Add Field Note / Update</label>
-                    <textarea id="newCommentText" placeholder="Post a comment, diagnostic reading, or customer message..."></textarea>
-                    
+                    <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 6px;">Add Comment</label>
+                    <textarea id="newCommentText" placeholder="Post an update, diagnostic reading, or message..."></textarea>
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
-                        <label style="font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                            <input type="checkbox" id="commentInternalCheck">
-                            Internal note (hide from customer)
-                        </label>
-                        <button class="btn primary small" onclick="App.handleAddComment('${ticket.id}')">Post Comment</button>
+                        ${can.canInternal ? `<label style="font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="commentInternalCheck"> Internal note (hide from customer)</label>` : "<span></span>"}
+                        <button class="btn primary small" onclick="App.handleAddComment('${esc(ticket.id)}')">Post Comment</button>
                     </div>
                 </div>
             </article>
         </div>
     `;
 };
-

@@ -18,11 +18,6 @@ window.Pages["audit"] = function() {
         <article class="card">
             <div class="table-tools">
                 <input class="filter-input" placeholder="Search audit trail by actor, action, entity or keyword..." data-filter>
-                <select class="filter-input" onchange="App.filterTable(this.value)">
-                    <option value="">All Vendors</option>
-                    <option value="Pacific Climate">Pacific Climate</option>
-                    <option value="Group-wide">Group-wide</option>
-                </select>
                 <button class="btn" onclick="App.toast('Exported CSV of audit log')">Export Audit Log (CSV)</button>
             </div>
 

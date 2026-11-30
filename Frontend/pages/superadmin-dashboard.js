@@ -19,14 +19,24 @@ window.Pages["dashboard"] = function() {
         UI.progress(c.progress)
     ]);
 
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const missingSerials = Store.assets.filter(a => !a.serial).length;
+    const pendingDuplicates = Store.duplicateCandidates.filter(d => d.status === 'Pending Review').length;
+    const unclaimed = Store.tickets.filter(t => t.status !== "Closed" && !t.ownerCoordinatorId).length;
+    const breaches = Store.tickets.filter(t => t.slaState === 'Breached' && !["Resolved", "Closed"].includes(t.status)).length;
     const qualitySummary = [
-        ["Missing Serial Numbers", "1 unit pending field audit", "amber"],
-        ["Duplicate Candidates", `${Store.duplicateCandidates.filter(d=>d.status==='Pending Review').length} awaiting review`, "blue"],
-        ["Expiring Agreements", "2 contracts expiring in 60 days", "amber"],
-        ["Active SLA Breaches", `${Store.tickets.filter(t=>t.slaState==='Breached').length} critical ticket breached`, "red"]
+        ["Missing Serial Numbers", `${plural(missingSerials, "asset")} without a serial number`, missingSerials ? "amber" : "green"],
+        ["Duplicate Candidates", `${pendingDuplicates} awaiting review`, pendingDuplicates ? "blue" : "green"],
+        ["Unclaimed Tickets", `${plural(unclaimed, "open ticket")} with no coordinator`, unclaimed ? "amber" : "green"],
+        ["Active SLA Breaches", `${plural(breaches, "open ticket")} past the resolution deadline`, breaches ? "red" : "green"]
     ];
 
-    const recentActivity = Store.auditLogs.slice(0, 4);
+    const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const phaseGroups = [
+        ["Phase 1 — Coexist & Import", Store.vendors.filter(v => !v.phase1Approved && !v.fullyUnified), "Active Coexistence"],
+        ["Phase 2 — Cutover Planning", Store.vendors.filter(v => v.phase1Approved && !v.fullyUnified), "In Progress"],
+        ["Fully Unified", Store.vendors.filter(v => v.fullyUnified), "Completed"]
+    ];
 
     return `
         ${UI.kpis(kpiItems)}
@@ -58,7 +68,7 @@ window.Pages["dashboard"] = function() {
                                 <b>${q[0]}</b>
                                 <small>${q[1]}</small>
                             </div>
-                            ${UI.badge(q[2] === 'red' ? 'Critical' : q[2] === 'amber' ? 'Attention' : 'Pending')}
+                            ${UI.badge(q[2] === 'red' ? 'Critical' : q[2] === 'amber' ? 'Attention' : q[2] === 'blue' ? 'Pending' : 'Clear')}
                         </div>
                     `).join("")}
                 </div>
@@ -80,27 +90,14 @@ window.Pages["dashboard"] = function() {
                     <strong>Phase 1 Strategy Active:</strong> Vendors continue daily work in local systems while customer/asset records are unified in platform.
                 </div>
                 <div class="list">
-                    <div class="list-row">
-                        <div>
-                            <b>Phase 1 — Coexist & Import</b>
-                            <small>Pacific Climate Services, Northwest Cooling</small>
-                        </div>
-                        ${UI.badge('Active Coexistence')}
-                    </div>
-                    <div class="list-row">
-                        <div>
-                            <b>Phase 2 — Transition Planning</b>
-                            <small>Desert Air Systems (91% ready)</small>
-                        </div>
-                        ${UI.badge('In Progress')}
-                    </div>
-                    <div class="list-row">
-                        <div>
-                            <b>Discovery & Assessment</b>
-                            <small>Coastal Mechanical</small>
-                        </div>
-                        ${UI.badge('Pending')}
-                    </div>
+                    ${phaseGroups.map(([title, vendors, badge]) => `
+                        <div class="list-row">
+                            <div>
+                                <b>${title} (${vendors.length})</b>
+                                <small>${vendors.length ? vendors.map(v => `${esc(v.name)} (${esc(v.progress)} ready)`).join(", ") : "No vendors in this phase"}</small>
+                            </div>
+                            ${UI.badge(badge)}
+                        </div>`).join("")}
                 </div>
             </article>
         </div>

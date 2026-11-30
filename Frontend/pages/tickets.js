@@ -6,9 +6,18 @@ window.Pages = window.Pages || {};
 let ticketPageRows = [];
 let ticketPagination = null;
 let ticketPaginationReady = false;
+let ticketPaginationSource = null;
 
 function getTicketPagination() {
+    if (ticketPagination && ticketPaginationSource !== Store.tickets) {
+        // Store reloaded from the API since the list was built (e.g. a ticket was raised): show the fresh data.
+        ticketPaginationSource = Store.tickets;
+        ticketPaginationReady = false;
+        ticketPagination.setData(Store.tickets);
+        ticketPaginationReady = true;
+    }
     if (!ticketPagination) {
+        ticketPaginationSource = Store.tickets;
         ticketPagination = App.createPagination(
             Store.tickets,
             TICKET_PAGE_SIZE,
@@ -49,9 +58,11 @@ window.Pages["tickets"] = function () {
     const user = Auth.getCurrentUser();
     const showManageAction = user && user.roleKey !== "enduser";
     const showReopenAction = user?.roleKey === "enduser";
+    const isEndUser = user?.roleKey === "enduser";
+    const canRaise = user && user.roleKey !== "technician";
     getTicketPagination();
     const rows = ticketPageRows.map(t => [
-        `<b>${t.id}</b>`,
+        `<a href="#" onclick="App.openTicketDetail('${t.id}'); return false;"><b>${t.id}</b></a>${t.ownerCoordinatorName ? `<br><small style="color:#64748b">Owner: ${t.ownerCoordinatorName}</small>` : t.status !== "Closed" ? `<br><small style="color:#b45309">Unclaimed</small>` : ""}`,
         `<b>${t.customerName}</b><br><small style="color:#64748b">${t.locationName}</small>`,
         `<span title="${t.description}">${t.title}</span><br><small style="color:#64748b">Unit: ${t.assetName}</small>`,
         t.vendorName,
@@ -59,11 +70,12 @@ window.Pages["tickets"] = function () {
         UI.badge(t.slaState),
         UI.badge(t.status),
         `<b>${t.technicianName}</b>`,
-        ...(showManageAction
-            ? [`<button class="btn small primary" onclick="openManageTicketModal('${t.id}')">Manage</button>`]
+        `<button class="btn small primary" onclick="App.openTicketDetail('${t.id}')">Open</button>` +
+        (showManageAction
+            ? ` <button class="btn small" onclick="openManageTicketModal('${t.id}')">Manage</button>`
             : showReopenAction && t.status === "Closed"
-                ? [`<button class="btn small primary" onclick="reopenTicketFromRow('${t.dbId}')">Reopen</button>`]
-            : [])
+                ? ` <button class="btn small" onclick="reopenTicketFromRow('${t.dbId}')">Reopen</button>`
+            : "")
     ]);
 
     return `
@@ -84,19 +96,21 @@ window.Pages["tickets"] = function () {
                     <option value="At Risk">At Risk</option>
                     <option value="Breached">Breached</option>
                 </select>
-
+                ${canRaise ? `<button class="btn primary" onclick="App.openCreateTicketModal()">+ New Ticket</button>` : ""}
             </div>
 
 
             <div class="card-title">
                 <div>
-                    <h3>Service Operations Ticket Register</h3>
+                    <h3>${isEndUser ? "My Service Tickets" : "Service Operations Ticket Register"}</h3>
                     <p>
-                        Commercial breakdown repairs, scheduled inspections,
-                        and emergency calls.
+                        ${isEndUser
+                            ? "Requests you have raised for your equipment, newest first. Open one to follow progress or add a comment."
+                            : "Commercial breakdown repairs, scheduled inspections, and emergency calls."}
                     </p>
                 </div>
             </div>
+            ${Store.tickets.length === 0 ? `<p style="color:#64748b;margin-bottom:12px">${isEndUser ? "You have not raised any tickets yet. Use “+ New Ticket” to report a problem." : "No tickets yet."}</p>` : ""}
 
 
             ${UI.table(
@@ -109,7 +123,7 @@ window.Pages["tickets"] = function () {
             "SLA Status",
             "Ticket Status",
             "Technician",
-            ...(showManageAction || showReopenAction ? ["Action"] : [])
+            "Action"
         ],
         rows
     )}
@@ -233,8 +247,7 @@ function openManageTicketModal(ticketId) {
 
 
                             <select id="ticketStatus">
-                                <option ${ticket.status === "Open" ? "selected" : ""}>Open</option>
-                                <option ${ticket.status === "Assigned" ? "selected" : ""}>Assigned</option>
+                                ${["Open", "Assigned"].includes(ticket.status) ? `<option selected>${ticket.status}</option>` : ""}
                                 <option ${ticket.status === "In Progress" ? "selected" : ""}>In Progress</option>
                                 <option ${ticket.status === "Resolved" ? "selected" : ""}>Resolved</option>
                                 <option ${ticket.status === "Closed" ? "selected" : ""}>Closed</option>
