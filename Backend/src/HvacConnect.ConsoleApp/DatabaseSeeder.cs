@@ -10,6 +10,11 @@ public static class DatabaseSeeder
 {
     public static async Task SeedAsync(HvacDbContext db)
     {
+        await db.Database.EnsureCreatedAsync();
+        await VendorOnboardingChecklistService.EnsureSchemaAndTemplatesAsync(db);
+
+        // Check if already seeded
+        if (await db.Users.AnyAsync()) return;
         // If the second seeded agency already exists, the full multi-tenant seed was run.
         if (await db.Vendors.AnyAsync(v => v.VendorCode == "DMS-002")) return;
 
@@ -909,33 +914,14 @@ public static class DatabaseSeeder
         // ════════════════════════════════════════════════════════════════════════════════
         // 8. Vendor Onboarding Checklists
         // ════════════════════════════════════════════════════════════════════════════════
-        if (!await db.VendorOnboardingChecklists.AnyAsync(c => c.VendorId == vendorPcs.Id))
+        var checklistActor = await db.Users.SingleAsync(user => user.Email == "admin@hvacconnect.in");
+        foreach (var vendor in new[] { vendorPcs, vendorMms, vendorTsh })
         {
-            db.VendorOnboardingChecklists.AddRange(
-                new VendorOnboardingChecklist { VendorId = vendorPcs.Id, Phase = "Phase1", TaskDescription = "Initial intake questionnaire completed", SortOrder = 1, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorPcs.Id, Phase = "Phase1", TaskDescription = "Customer and Location CSV import executed", SortOrder = 2, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorPcs.Id, Phase = "Phase1", TaskDescription = "Duplicate resolution review complete", SortOrder = 3, IsCompleted = false },
-                new VendorOnboardingChecklist { VendorId = vendorPcs.Id, Phase = "Phase1", TaskDescription = "Field technician roster verified and invited", SortOrder = 4, IsCompleted = true }
-            );
-        }
-
-        if (!await db.VendorOnboardingChecklists.AnyAsync(c => c.VendorId == vendorMms.Id))
-        {
-            db.VendorOnboardingChecklists.AddRange(
-                new VendorOnboardingChecklist { VendorId = vendorMms.Id, Phase = "Phase1", TaskDescription = "Initial intake questionnaire completed", SortOrder = 1, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorMms.Id, Phase = "Phase1", TaskDescription = "Customer and Location CSV import executed", SortOrder = 2, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorMms.Id, Phase = "Phase1", TaskDescription = "Duplicate resolution review complete", SortOrder = 3, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorMms.Id, Phase = "Phase1", TaskDescription = "Field technician roster verified and invited", SortOrder = 4, IsCompleted = true }
-            );
-        }
-
-        if (!await db.VendorOnboardingChecklists.AnyAsync(c => c.VendorId == vendorTsh.Id))
-        {
-            db.VendorOnboardingChecklists.AddRange(
-                new VendorOnboardingChecklist { VendorId = vendorTsh.Id, Phase = "Phase2", TaskDescription = "Phase 1 Coexistence sign-off", SortOrder = 1, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorTsh.Id, Phase = "Phase2", TaskDescription = "Cutover readiness audit passed", SortOrder = 2, IsCompleted = true },
-                new VendorOnboardingChecklist { VendorId = vendorTsh.Id, Phase = "Phase2", TaskDescription = "Direct operational dispatch cutover completed", SortOrder = 3, IsCompleted = true }
-            );
+            if (!await db.VendorOnboardingChecklists.AnyAsync(item => item.VendorId == vendor.Id))
+            {
+                db.VendorOnboardingChecklists.AddRange(
+                    VendorOnboardingChecklistService.CreateInitialTasks(vendor, checklistActor.Id));
+            }
         }
 
         await db.SaveChangesAsync();
