@@ -6,19 +6,53 @@ window.Pages = window.Pages || {};
 window.Pages["enduser-dashboard"] = function() {
     const user = Auth.getCurrentUser();
     const customerName = user && user.roleKey === "enduser" ? user.workspace : "Apex Retail Group";
-    const customer = Store.customers.find(c => c.dbId === user?.customerId || c.name === customerName);
-    const mySites = Store.locations.filter(l => customer ? l.customerId === customer.id : l.customerName === customerName);
-    const siteIds = new Set(mySites.map(l => l.id));
-    const myAssets = Store.assets.filter(a => siteIds.has(a.siteId));
-    const myTickets = Store.tickets.filter(t => customer ? t.customerId === customer.id : t.customerName === customerName);
-    const activeRequests = myTickets.filter(t => t.status !== "Closed");
+    const customer = Store.customers.find(item =>
+        item.dbId === user?.customerId ||
+        item.id === user?.customerId ||
+        item.name === customerName
+    );
+    const mySites = Store.locations.filter(location =>
+        customer
+            ? location.customerId === customer.id || location.customerName === customer.name
+            : location.customerName === customerName
+    );
+    const siteIds = new Set(mySites.map(site => site.id));
+    const myAssets = Store.assets.filter(asset => siteIds.has(asset.siteId));
+    const myTickets = Store.tickets.filter(ticket =>
+        customer
+            ? ticket.customerId === customer.id || ticket.customerName === customer.name
+            : ticket.customerName === customerName
+    );
+    const activeStatuses = ["Open", "Assigned", "In Progress"];
+    const activeRequests = myTickets.filter(ticket => activeStatuses.includes(ticket.status));
 
     const kpiItems = [
         ["Registered Equipment", myAssets.length, "Across your facilities", "▣"],
         ["Active Service Requests", activeRequests.length, "Being serviced by vendor", "▤"],
-        ["Maintained Locations", mySites.length, "San Jose & Oakland", "⌖"],
-        ["Completed Repairs", myTickets.filter(t => t.status === "Closed" || t.status === "Resolved").length, "Historical jobs", "✓"]
+        ["Maintained Locations", mySites.length, "Customer sites in your portfolio", "⌖"],
+        ["Completed Repairs", myTickets.filter(ticket => ticket.status === "Closed" || ticket.status === "Resolved").length, "Historical jobs", "✓"]
     ];
+
+    const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];
+    const ticketCounts = ticketStatuses.map(status => ({
+        label: status,
+        value: myTickets.filter(ticket => ticket.status === status).length
+    }));
+    const ticketChart = UI.verticalBarChart(ticketCounts, {
+        title: "Service requests by status",
+        ariaLabel: `Bar chart showing ${myTickets.length} service requests for ${customerName}`,
+        valueSuffix: "tickets"
+    });
+
+    const assetCategories = Object.entries(myAssets.reduce((counts, asset) => {
+        counts[asset.category] = (counts[asset.category] || 0) + 1;
+        return counts;
+    }, {})).map(([label, value]) => ({ label, value }));
+    const assetChart = UI.horizontalBarChart(assetCategories, {
+        title: "Equipment by category",
+        ariaLabel: `Horizontal bar chart showing ${myAssets.length} registered assets by equipment category for ${customerName}`,
+        valueSuffix: " units"
+    });
 
     return `
         <div class="callout info" style="margin-bottom: 20px;">
@@ -26,6 +60,30 @@ window.Pages["enduser-dashboard"] = function() {
         </div>
 
         ${UI.kpis(kpiItems)}
+
+        <div class="grid two-col dashboard-panels">
+            <article class="card">
+                <div class="card-title">
+                    <div>
+                        <h3>Service request status</h3>
+                        <p>Current service requests across your facilities.</p>
+                    </div>
+                    <a href="#tickets">All tickets</a>
+                </div>
+                <div class="dashboard-chart-frame">${ticketChart}</div>
+            </article>
+
+            <article class="card">
+                <div class="card-title">
+                    <div>
+                        <h3>Equipment by category</h3>
+                        <p>Registered HVAC and refrigeration units at your sites.</p>
+                    </div>
+                    <a href="#assets">All assets</a>
+                </div>
+                <div class="dashboard-chart-frame">${assetChart}</div>
+            </article>
+        </div>
 
         <div class="grid two-col" style="margin-top: 20px;">
             <article class="card">

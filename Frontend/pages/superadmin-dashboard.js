@@ -4,105 +4,99 @@
 window.Pages = window.Pages || {};
 
 window.Pages["dashboard"] = function() {
+    const uniqueById = items => [...new Map(items.map(item => [item.id, item])).values()];
+    const vendors = uniqueById(Store.vendors);
+    const customers = uniqueById(Store.customers);
+
     const kpiItems = [
-        ["Acquired Vendors", Store.vendors.length, "Across platform portfolio", "▤"],
-        ["Canonical Customers", Store.customers.length, "Unified group identities", "♧"],
-        ["Customer Locations", Store.locations.length, "Active commercial sites", "⌖"],
-        ["Registered Assets", Store.assets.length, "Commercial HVAC units", "▣"]
+        ["Vendors", vendors.length, "Across the platform", "▤"],
+        ["Customers", customers.length, "Canonical customer records", "♧"],
+        ["Locations", uniqueById(Store.locations).length, "Registered customer sites", "⌖"],
+        ["Assets", Store.assets.length, "Tracked HVAC equipment", "▣"]
     ];
 
-    const vendorRows = Store.vendors.map(c => [
-        `<b>${c.name}</b><br><small style="color:#64748b">${c.id}</small>`,
-        c.region,
-        UI.badge(c.status),
-        c.phase,
-        UI.progress(c.progress)
-    ]);
+    const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];
+    const ticketCounts = ticketStatuses.map(status => ({
+        label: status,
+        count: Store.tickets.filter(ticket => ticket.status === status).length
+    }));
+    const ticketChart = UI.verticalBarChart(
+        ticketCounts.map(item => ({ label: item.label, value: item.count })),
+        {
+            title: "Service tickets by status",
+            ariaLabel: `Bar chart showing ${Store.tickets.length} tickets grouped by status`,
+            valueSuffix: "tickets"
+        }
+    );
+    const vendorChart = UI.horizontalBarChart(
+        vendors.map(vendor => ({
+            label: vendor.name,
+            value: Math.min(100, Math.max(0, parseInt(vendor.progress, 10) || 0))
+        })),
+        {
+            title: "Vendor rollout progress",
+            ariaLabel: "Horizontal bar chart showing vendor rollout progress",
+            maxValue: 100,
+            tickStep: 25,
+            valueSuffix: "%"
+        }
+    );
 
-    const qualitySummary = [
-        ["Missing Serial Numbers", "1 unit pending field audit", "amber"],
-        ["Duplicate Candidates", `${Store.duplicateCandidates.filter(d=>d.status==='Pending Review').length} awaiting review`, "blue"],
-        ["Expiring Agreements", "2 contracts expiring in 60 days", "amber"],
-        ["Active SLA Breaches", `${Store.tickets.filter(t=>t.slaState==='Breached').length} critical ticket breached`, "red"]
-    ];
-
-    const recentActivity = Store.auditLogs.slice(0, 4);
+    const recentActivity = Store.auditLogs.slice(0, 4).map(log => {
+        const outcomeClass = log.outcome === "Success"
+            ? "badge-success"
+            : log.outcome === "Warning" ? "badge-warning" : "badge-default";
+        return [
+            `<b>${log.action}</b><br><small>${log.entity}</small>`,
+            log.actor,
+            log.time,
+            `<span class="badge ${outcomeClass}">${log.outcome}</span>`
+        ];
+    });
 
     return `
+        <div class="dashboard-heading">
+            <div>
+                <h1>Group overview</h1>
+                <p>Platform-wide customer, asset, vendor, and service activity.</p>
+            </div>
+        </div>
+
         ${UI.kpis(kpiItems)}
 
-        <div class="grid two-col" style="margin-top: 20px;">
+        <div class="grid two-col dashboard-panels">
             <article class="card">
                 <div class="card-title">
                     <div>
-                        <h3>Acquisition Vendor Portfolio</h3>
-                        <p>Onboarding progress and operational status by regional vendor.</p>
+                        <h3>Service ticket status</h3>
+                        <p>Current workload across ${Store.tickets.length} tickets.</p>
                     </div>
-                    <a href="#" onclick="App.navigate('vendors'); return false;">View all</a>
+                    <a href="#tickets">All tickets</a>
                 </div>
-                ${UI.table(["Vendor", "Region", "Status", "Onboarding Phase", "Readiness"], vendorRows)}
+                <div class="dashboard-chart-frame">${ticketChart}</div>
             </article>
 
             <article class="card">
                 <div class="card-title">
                     <div>
-                        <h3>Data Quality & Risk Snapshot</h3>
-                        <p>Key integrity issues requiring administrative review.</p>
+                        <h3>Vendor rollout progress</h3>
+                        <p>Reported onboarding and migration completion.</p>
                     </div>
-                    <a href="#" onclick="App.navigate('duplicates'); return false;">Review queue</a>
+                    <a href="#vendors">All vendors</a>
                 </div>
-                <div class="list">
-                    ${qualitySummary.map(q => `
-                        <div class="list-row">
-                            <div>
-                                <b>${q[0]}</b>
-                                <small>${q[1]}</small>
-                            </div>
-                            ${UI.badge(q[2] === 'red' ? 'Critical' : q[2] === 'amber' ? 'Attention' : 'Pending')}
-                        </div>
-                    `).join("")}
-                </div>
+                <div class="dashboard-chart-frame">${vendorChart}</div>
             </article>
         </div>
 
-        <div class="grid two-col" style="margin-top: 20px;">
-            
-
-            <article class="card">
-                <div class="card-title">
-                    <div>
-                        <h3>Two-Phase Onboarding Milestones</h3>
-                        <p>Phase 1 (Coexist & Import) vs Phase 2 (Cutover)</p>
-                    </div>
-                    <a href="#" onclick="App.navigate('onboarding'); return false;">Checklists</a>
+        <article class="card dashboard-activity">
+            <div class="card-title">
+                <div>
+                    <h3>Recent activity</h3>
+                    <p>Latest recorded changes across the platform.</p>
                 </div>
-                <div class="callout info" style="margin-bottom: 12px;">
-                    <strong>Phase 1 Strategy Active:</strong> Vendors continue daily work in local systems while customer/asset records are unified in platform.
-                </div>
-                <div class="list">
-                    <div class="list-row">
-                        <div>
-                            <b>Phase 1 — Coexist & Import</b>
-                            <small>Pacific Climate Services, Northwest Cooling</small>
-                        </div>
-                        ${UI.badge('Active Coexistence')}
-                    </div>
-                    <div class="list-row">
-                        <div>
-                            <b>Phase 2 — Transition Planning</b>
-                            <small>Desert Air Systems (91% ready)</small>
-                        </div>
-                        ${UI.badge('In Progress')}
-                    </div>
-                    <div class="list-row">
-                        <div>
-                            <b>Discovery & Assessment</b>
-                            <small>Coastal Mechanical</small>
-                        </div>
-                        ${UI.badge('Pending')}
-                    </div>
-                </div>
-            </article>
-        </div>
+                <a href="#audit">Audit log</a>
+            </div>
+            ${UI.table(["Activity", "Performed by", "Time", "Result"], recentActivity)}
+        </article>
     `;
 };
