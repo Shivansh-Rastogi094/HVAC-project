@@ -510,8 +510,10 @@
                 showAlert(result.error, false);
                 return;
             }
-            showAlert("Account created successfully. Opening your workspace...", true);
-            setTimeout(() => window.location.replace("app.html"), 600);
+            document.getElementById("signupForm").reset();
+            switchView(loginView);
+            document.getElementById("loginEmail").value = email;
+            showAlert("Account created successfully. Please sign in to continue.", true);
         });
 
         // Handle Forgot Password Submit

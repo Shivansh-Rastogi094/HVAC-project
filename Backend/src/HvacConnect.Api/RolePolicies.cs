@@ -13,11 +13,15 @@ internal static class RolePolicies
     public const string SuperAdmin = nameof(SuperAdmin);
     /// <summary>Data onboarding (imports, duplicate review, onboarding checklist): Super Admins, and Vendor Admins for their own vendor.</summary>
     public const string DataOnboarding = nameof(DataOnboarding);
+    /// <summary>Staff account management (creating Service Coordinators): Super Admins, and Vendor Admins for their own vendor.</summary>
+    public const string StaffManagement = nameof(StaffManagement);
 
     public static void Register(AuthorizationOptions options)
     {
         options.AddPolicy(SuperAdmin, p => p.RequireAuthenticatedUser().RequireRole(nameof(UserRole.SuperAdmin)));
         options.AddPolicy(DataOnboarding, p => p.RequireAuthenticatedUser()
+            .RequireRole(nameof(UserRole.SuperAdmin), nameof(UserRole.VendorAdmin)));
+        options.AddPolicy(StaffManagement, p => p.RequireAuthenticatedUser()
             .RequireRole(nameof(UserRole.SuperAdmin), nameof(UserRole.VendorAdmin)));
     }
 

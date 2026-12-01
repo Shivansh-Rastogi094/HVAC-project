@@ -64,7 +64,7 @@ window.Pages["technicians"] = function() {
                     ${[...new Set(Store.technicians.map(t => t.vendorName).filter(Boolean))].sort().map(name => `<option value="${name}">${name}</option>`).join("")}
                 </select>
                 <button class="btn primary" onclick="openCreateTechnicianModal()">+ Add Technician / Worker</button>
-                <button class="btn" onclick="openCreateCoordinatorModal()">+ Add Service Coordinator</button>
+                ${canCreateCoordinator() ? `<button class="btn" onclick="openCreateCoordinatorModal()">+ Add Service Coordinator</button>` : ""}
             </div>
 
             <div class="card-title">
@@ -184,6 +184,33 @@ function closeModal() {
 
 //    Create Technician Modal
 
+const escapeVendorName = name => String(name ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// Vendor Admins and Service Coordinators can only add staff to their own vendor, so the vendor is fixed for them.
+// Returns that vendor, or null when the user may choose (Super Admin, or staff not linked to a vendor).
+function ownVendor() {
+    const user = Auth.getCurrentUser();
+    if (!user || !["vendoradmin", "coordinator"].includes(user.roleKey) || !user.vendorDbId) return null;
+    return Store.vendors.find(v => v.dbId === user.vendorDbId)
+        || { id: user.vendorId, dbId: user.vendorDbId, name: user.vendorName || "Your vendor" };
+}
+
+function vendorFieldHtml(selectId) {
+    const vendor = ownVendor();
+    if (vendor) {
+        return `<div class="form-group"><label>Vendor</label><p>${escapeVendorName(vendor.name)}</p></div>`;
+    }
+    return `<div class="form-group"><label>Vendor *</label><select id="${selectId}" required>
+            <option value="">Select Vendor</option>
+            ${Store.vendors.map(v => `<option value="${escapeVendorName(v.id)}">${escapeVendorName(v.name)}</option>`).join("")}
+        </select></div>`;
+}
+
+// The vendor id to submit: the user's own vendor when fixed, otherwise the selected option.
+function selectedVendorId(selectId) {
+    return ownVendor()?.id || document.getElementById(selectId)?.value || "";
+}
+
 function openCreateTechnicianModal() {
 
     const modal = document.getElementById("modalContainer");
@@ -251,13 +278,7 @@ function openCreateTechnicianModal() {
                                 placeholder="Minimum 8 characters">
                         </div>
 
-                        <div class="form-group">
-                            <label>Vendor *</label>
-                            <select id="techVendor" required>
-                                <option value="">Select Vendor</option>
-                                ${Store.vendors.map(v => `<option>${v.name.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</option>`).join("")}
-                            </select>
-                        </div>
+                        ${vendorFieldHtml("techVendor")}
 
                         <div class="form-group">
                             <label>Specialization *</label>
@@ -301,7 +322,16 @@ function openCreateTechnicianModal() {
     modal.style.display = "flex";
 }
 
+// Only Super Admins and Vendor Admins may create Service Coordinators (enforced server-side too).
+function canCreateCoordinator() {
+    return ["superadmin", "vendoradmin"].includes(Auth.getCurrentUser()?.roleKey);
+}
+
 function openCreateCoordinatorModal() {
+    if (!canCreateCoordinator()) {
+        App.showToast("You do not have permission to add service coordinators.", "error");
+        return;
+    }
     const modal = document.getElementById("modalContainer");
     if (!modal) return;
     modal.innerHTML = `
@@ -314,10 +344,7 @@ function openCreateCoordinatorModal() {
                         <div class="form-group"><label>Work Email *</label><input id="coordinatorEmail" type="email" required></div>
                         <div class="form-group"><label>Desk Phone</label><input id="coordinatorPhone" type="tel"></div>
                         <div class="form-group"><label>Initial Password *</label><input id="coordinatorPassword" type="password" minlength="8" required></div>
-                        <div class="form-group"><label>Vendor *</label><select id="coordinatorVendor" required>
-                            <option value="">Select Vendor</option>
-                            ${Store.vendors.map(v => `<option value="${v.id}">${v.name.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</option>`).join("")}
-                        </select></div>
+                        ${vendorFieldHtml("coordinatorVendor")}
                     </div>
                 </form>
             </div>
@@ -336,7 +363,8 @@ async function saveCoordinator(event) {
             email: document.getElementById("coordinatorEmail").value.trim(),
             phone: document.getElementById("coordinatorPhone").value.trim(),
             password: document.getElementById("coordinatorPassword").value,
-            vendorId: document.getElementById("coordinatorVendor").value
+            vendorId: selectedVendorId("coordinatorVendor"),
+            vendorDbId: ownVendor()?.dbId
         });
         App.showToast("Service coordinator created successfully.", "success");
         closeModal();
@@ -358,7 +386,7 @@ async function saveTechnician(event) {
     const emailInput = document.getElementById("techEmail");
     const phoneInput = document.getElementById("techPhone");
     const passwordInput = document.getElementById("techPassword");
-    const vendorInput = document.getElementById("techVendor");
+    const vendorId = selectedVendorId("techVendor");
     const specializationInput = document.getElementById("techSpecialization");
     const name = nameInput.value.trim();
     const email = emailInput.value.trim();
@@ -388,9 +416,9 @@ async function saveTechnician(event) {
         return;
     }
 
-    if (!vendorInput.value) {
+    if (!vendorId) {
         App.showToast("Select a vendor.", "error");
-        vendorInput.focus();
+        document.getElementById("techVendor")?.focus();
         return;
     }
 
@@ -402,7 +430,7 @@ async function saveTechnician(event) {
 
     try {
         await Store.createTechnician({ name, email, phone, password: passwordInput.value,
-            vendorName: vendorInput.value, specialization: specializationInput.value });
+            vendorId, vendorDbId: ownVendor()?.dbId, specialization: specializationInput.value });
     } catch (error) {
         App.showToast(error.message || "Could not create technician.", "error");
         return;

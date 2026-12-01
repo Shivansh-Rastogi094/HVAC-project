@@ -156,20 +156,21 @@ const Store = {
     },
 
     async createTechnician(input) {
-        const vendor = this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName);
-        if (!vendor) throw new Error("Select a registered vendor.");
+        // vendorDbId is passed directly when the vendor is fixed to the signed-in user's own vendor.
+        const vendorDbId = input.vendorDbId || this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName)?.dbId;
+        if (!vendorDbId) throw new Error("Select a registered vendor.");
         const names = input.name.trim().split(/\s+/, 2);
         await HvacApi.createTechnician({ firstName: names[0], lastName: names[1] || "", email: input.email,
-            password: input.password, phoneNumber: input.phone, vendorId: vendor.dbId, specialisation: input.specialization, actingUserId: Auth.getCurrentUser()?.id });
+            password: input.password, phoneNumber: input.phone, vendorId: vendorDbId, specialisation: input.specialization, actingUserId: Auth.getCurrentUser()?.id });
         await this.loadFromApi();
     },
 
     async createCoordinator(input) {
-        const vendor = this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName);
-        if (!vendor) throw new Error("Select a registered vendor.");
+        const vendorDbId = input.vendorDbId || this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName)?.dbId;
+        if (!vendorDbId) throw new Error("Select a registered vendor.");
         const names = input.name.trim().split(/\s+/, 2);
         await HvacApi.createCoordinator({ firstName: names[0], lastName: names[1] || "", email: input.email,
-            password: input.password, phoneNumber: input.phone || null, vendorId: vendor.dbId, actingUserId: Auth.getCurrentUser()?.id });
+            password: input.password, phoneNumber: input.phone || null, vendorId: vendorDbId, actingUserId: Auth.getCurrentUser()?.id });
         await this.loadFromApi();
     },
 

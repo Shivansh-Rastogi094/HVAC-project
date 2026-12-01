@@ -76,7 +76,8 @@ app.MapPost("/api/auth/login", async (LoginRequest request, HvacDbContext db, Jw
     await db.SaveChangesAsync();
     return Results.Ok(SessionDto(user, tokens.CreateAccessToken(user), refresh));
 }).AllowAnonymous();
-app.MapPost("/api/auth/signup", async (SignupRequest request, HvacDbContext db, JwtTokenService tokens) => {
+// Signup only creates the account; no session is issued, so the user must sign in through /api/auth/login.
+app.MapPost("/api/auth/signup", async (SignupRequest request, HvacDbContext db) => {
     var email = request.Email?.Trim().ToLowerInvariant() ?? "";
     var names = request.Name?.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
     var firstName = request.FirstName?.Trim() ?? names.ElementAtOrDefault(0) ?? "";
@@ -107,10 +108,9 @@ app.MapPost("/api/auth/signup", async (SignupRequest request, HvacDbContext db, 
     var user = new User { FirstName = firstName, LastName = lastName, Email = email,
         PasswordHash = PasswordService.HashPassword(request.Password!), Role = UserRole.EndUser, IsActive = true, CustomerId = customer.Id };
     db.Users.Add(user); await db.SaveChangesAsync();
-    var refresh = tokens.AddRefreshToken(db, user.Id);
-    await db.SaveChangesAsync(); await transaction.CommitAsync();
+    await transaction.CommitAsync();
     user.Customer = customer;
-    return Results.Created("/api/auth/me", SessionDto(user, tokens.CreateAccessToken(user), refresh));
+    return Results.Created("/api/auth/me", new { user = UserDto(user) });
 }).AllowAnonymous();
 app.MapPost("/api/auth/refresh", async (RefreshRequest request, HvacDbContext db, JwtTokenService tokens) => {
     var rotated = await tokens.RotateRefreshTokenAsync(db, request.RefreshToken);
@@ -192,14 +192,15 @@ api.MapPost("/api/locations", async (LocationInput x, HvacDbContext db) => {
     if (!customerId.HasValue || !await db.CanonicalCustomers.AnyAsync(c => c.Id == customerId)) return Results.BadRequest(new { message = "Select an existing customer." });
     if(actor.Role==UserRole.VendorAdmin&&!await db.BrandCustomerAccounts.AnyAsync(a=>a.CanonicalCustomerId==customerId&&a.VendorId==actor.VendorId))return ApiResults.Forbidden();
     if(actor.Role==UserRole.ServiceCoordinator&&actor.VendorId.HasValue&&!await db.BrandCustomerAccounts.AnyAsync(a=>a.CanonicalCustomerId==customerId&&a.VendorId==actor.VendorId))return ApiResults.Forbidden();
-    var required = new[] { (x.SiteName,"Site name",2,100), (x.AddressLine,"Address",5,200), (x.City,"City",2,75) };
+    var required = new[] { (x.SiteName,"Site name",2,100), (x.AddressLine,"Address",5,200), (x.City,"City",2,75), (x.State,"State",3,15) };
     foreach (var field in required) { var v=InputValidator.ValidateRequiredText(field.Item1,field.Item2,field.Item3,field.Item4); if(!v.isValid)return Results.ValidationProblem(new Dictionary<string,string[]>{{field.Item2,[v.errorMessage]}}); }
-    if (!InputValidator.ValidateStateCode(x.State).isValid || !InputValidator.ValidatePostalCode(x.PostalCode).isValid) return Results.ValidationProblem(new Dictionary<string,string[]> { ["address"] = ["Enter a valid two-letter state code and 4–15 character postal code."] });
+    var postal = InputValidator.ValidatePostalCode(x.PostalCode?.Trim());
+    if (!postal.isValid) return Results.ValidationProblem(new Dictionary<string,string[]> { ["postalCode"] = [postal.errorMessage] });
     var contact=InputValidator.ValidateRequiredText(x.SiteContactName,"Site contact name",2,100);
     if(!contact.isValid||!InputValidator.ValidatePhone(x.SiteContactPhone).isValid)return Results.ValidationProblem(new Dictionary<string,string[]> { ["siteContact"]=["A site contact name and valid phone number are required."] });
     var code = $"LOC-{Random.Shared.Next(10000,100000)}"; while (await db.SiteLocations.AnyAsync(s => s.SiteCode == code)) code = $"LOC-{Random.Shared.Next(10000,100000)}";
     var s = new SiteLocation { SiteCode=code,CanonicalCustomerId=customerId.Value,PrimaryVendorId=actor.Role==UserRole.VendorAdmin?actor.VendorId:null,
-        SiteName=x.SiteName.Trim(),AddressLine=x.AddressLine.Trim(),City=x.City.Trim(),State=x.State.Trim().ToUpperInvariant(),PostalCode=x.PostalCode.Trim(),
+        SiteName=x.SiteName.Trim(),AddressLine=x.AddressLine.Trim(),City=x.City.Trim(),State=x.State.Trim(),PostalCode=x.PostalCode.Trim(),
         TimeZone=x.TimeZone??"America/New_York",OperatingHours=x.OperatingHours,SiteContactName=x.SiteContactName,SiteContactPhone=x.SiteContactPhone,AccessInstructions=x.AccessInstructions };
     db.SiteLocations.Add(s); await db.SaveChangesAsync(); return Results.Created($"/api/locations/{s.Id}",s);
 });
@@ -387,18 +388,21 @@ api.MapGet("/api/technicians", async (int actingUserId, int? vendorId, HvacDbCon
 api.MapPost("/api/technicians", async (TechnicianInput x, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u=>u.Id==x.ActingUserId&&u.IsActive);
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator))return ApiResults.Forbidden();
-    if(actor.Role==UserRole.VendorAdmin&&actor.VendorId!=x.VendorId||actor.Role==UserRole.ServiceCoordinator&&actor.VendorId.HasValue&&actor.VendorId!=x.VendorId)return ApiResults.Forbidden();
+    // Vendor Admins and Service Coordinators can only add technicians to their own vendor: it is taken from the
+    // actor, and any vendor in the request is ignored. Only Super Admins (or staff with no vendor) choose one.
+    if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ApiResults.Forbidden();
+    var vendorId = actor.Role is UserRole.VendorAdmin or UserRole.ServiceCoordinator && actor.VendorId.HasValue ? actor.VendorId.Value : x.VendorId;
     var email = x.Email?.Trim().ToLowerInvariant() ?? "";
     var firstCheck=InputValidator.ValidatePersonName(x.FirstName,"First name");var lastCheck=InputValidator.ValidatePersonName(x.LastName,"Last name");
     var emailCheck=InputValidator.ValidateEmail(email);var passwordCheck=InputValidator.ValidatePassword(x.Password);
     if (!firstCheck.isValid || !lastCheck.isValid || !emailCheck.isValid || !passwordCheck.isValid || string.IsNullOrWhiteSpace(x.Specialisation))
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Enter valid first and last names, email, strong password, and specialisation."] });
     if (await db.Users.AnyAsync(u => u.Email == email)) return Results.Conflict(new { message = "An account with this email already exists." });
-    if (!await db.Vendors.AnyAsync(v => v.Id == x.VendorId && v.IsActive)) return Results.BadRequest(new { message = "Select an active vendor." });
+    if (!await db.Vendors.AnyAsync(v => v.Id == vendorId && v.IsActive)) return Results.BadRequest(new { message = "Select an active vendor." });
     var employeeCode = string.IsNullOrWhiteSpace(x.EmployeeCode) ? $"TECH-{Guid.NewGuid():N}"[..13].ToUpperInvariant() : x.EmployeeCode.Trim();
     if (await db.Users.AnyAsync(u => u.EmployeeCode == employeeCode)) return Results.Conflict(new { message = "An account with this employee code already exists." });
     var user = new User { FirstName = x.FirstName!.Trim(), LastName = x.LastName!.Trim(), Email = email,
-        PasswordHash = PasswordService.HashPassword(x.Password!), PhoneNumber = x.PhoneNumber, VendorId = x.VendorId,
+        PasswordHash = PasswordService.HashPassword(x.Password!), PhoneNumber = x.PhoneNumber, VendorId = vendorId,
         Specialisation = x.Specialisation.Trim(), EmployeeCode = employeeCode, Role = UserRole.Technician,
         AvailabilityStatus = TechnicianAvailability.Available, IsActive = true };
     db.Users.Add(user);
@@ -419,14 +423,16 @@ api.MapGet("/api/coordinators", async (int actingUserId, int? vendorId, HvacDbCo
 api.MapPost("/api/coordinators", async (CoordinatorInput x, HvacDbContext db) => {
     var actor=await db.Users.FirstOrDefaultAsync(u=>u.Id==x.ActingUserId&&u.IsActive);
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin))return ApiResults.Forbidden();
-    if(actor.Role==UserRole.VendorAdmin&&actor.VendorId!=x.VendorId)return ApiResults.Forbidden();
+    // A Vendor Admin's coordinators always belong to their own vendor; any vendor in the request is ignored.
+    if(actor.Role==UserRole.VendorAdmin&&!actor.VendorId.HasValue)return ApiResults.Forbidden();
+    var vendorId = actor.Role == UserRole.VendorAdmin ? actor.VendorId!.Value : x.VendorId;
     var email = x.Email?.Trim().ToLowerInvariant() ?? "";
     var firstCheck=InputValidator.ValidatePersonName(x.FirstName,"First name");var lastCheck=InputValidator.ValidatePersonName(x.LastName,"Last name");
     var emailCheck=InputValidator.ValidateEmail(email);var passwordCheck=InputValidator.ValidatePassword(x.Password);
     if (!firstCheck.isValid || !lastCheck.isValid || !emailCheck.isValid || !passwordCheck.isValid)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Enter valid first and last names, email, and strong password."] });
     if (await db.Users.AnyAsync(u => u.Email == email)) return Results.Conflict(new { message = "An account with this email already exists." });
-    var vendor = await db.Vendors.FirstOrDefaultAsync(v => v.Id == x.VendorId && v.IsActive && v.Status == VendorStatus.Active);
+    var vendor = await db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.IsActive && v.Status == VendorStatus.Active);
     if (vendor is null) return Results.BadRequest(new { message = "Select an active vendor." });
     var user = new User { FirstName = x.FirstName!.Trim(), LastName = x.LastName!.Trim(), Email = email,
         PasswordHash = PasswordService.HashPassword(x.Password!), PhoneNumber = x.PhoneNumber,
@@ -434,7 +440,7 @@ api.MapPost("/api/coordinators", async (CoordinatorInput x, HvacDbContext db) =>
     db.Users.Add(user);
     await db.SaveChangesAsync();
     return Results.Created($"/api/coordinators/{user.Id}", StaffDto(user, vendor.BrandName, vendor.VendorCode));
-});
+}).RequireAuthorization(RolePolicies.StaffManagement); // Service Coordinators cannot create other coordinators.
 api.MapGet("/api/onboarding",async(HttpContext http,HvacDbContext db)=>Results.Ok(await db.VendorOnboardingChecklists.Include(x=>x.Vendor).Where(x=>RolePolicies.VendorFilter(http.User)==null||x.VendorId==RolePolicies.VendorFilter(http.User)).OrderBy(x=>x.SortOrder).Select(x=>new {x.Id,x.VendorId,vendorCode=x.Vendor!.VendorCode,x.TaskCode,x.Phase,x.TaskDescription,x.SortOrder,x.IsCompleted,x.CompletedByUserId,x.CompletedAt}).ToListAsync())).RequireAuthorization(RolePolicies.DataOnboarding);
 api.MapPatch("/api/onboarding/{id:int}", async (int id, OnboardingUpdate x, HvacDbContext db) => {
     var item = await db.VendorOnboardingChecklists.Include(c => c.Vendor).FirstOrDefaultAsync(c => c.Id == id);

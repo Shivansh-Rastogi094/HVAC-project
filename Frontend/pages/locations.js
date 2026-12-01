@@ -313,11 +313,19 @@ function openEndUserCreateLocationModal(user) {
                         </div>
                         <div class="form-group">
                             <label for="userLocationState">State *</label>
-                            <input id="userLocationState" type="text" maxlength="80" required>
+                            <input id="userLocationState" type="text" minlength="3" maxlength="15" placeholder="e.g. Karnataka" required>
                         </div>
                         <div class="form-group">
                             <label for="userLocationPostalCode">Postal Code *</label>
-                            <input id="userLocationPostalCode" type="text" inputmode="numeric" maxlength="10" required>
+                            <input id="userLocationPostalCode" type="text" inputmode="numeric" maxlength="15" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="userLocationContactName">Site Contact Name *</label>
+                            <input id="userLocationContactName" type="text" maxlength="100" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="userLocationContactPhone">Site Contact Phone *</label>
+                            <input id="userLocationContactPhone" type="tel" maxlength="16" placeholder="e.g. 555-123-4567" required>
                         </div>
                         <div class="form-group">
                             <label for="userLocationHours">Operating Hours</label>
@@ -352,16 +360,27 @@ async function saveEndUserLocation() {
     const city = value("userLocationCity");
     const state = value("userLocationState");
     const postalCode = value("userLocationPostalCode");
+    const siteContactName = value("userLocationContactName");
+    const siteContactPhone = value("userLocationContactPhone");
 
-    if (!name || !addressLine || !city || !state || !postalCode) {
+    if (!name || !addressLine || !city || !state || !postalCode || !siteContactName || !siteContactPhone) {
         App.showToast("Complete all required location fields.", "error");
         return;
     }
-    if (!/^[A-Za-z0-9 -]{3,10}$/.test(postalCode)) {
-        App.showToast("Enter a valid postal code.", "error");
-        document.getElementById("userLocationPostalCode").focus();
-        return;
-    }
+    // These mirror the server rules in POST /api/locations so errors show here instead of after the request.
+    const fail = (id, message) => {
+        App.showToast(message, "error");
+        document.getElementById(id).focus();
+    };
+    if (name.length < 2) return fail("userLocationName", "Location name must be at least 2 characters.");
+    if (addressLine.length < 5) return fail("userLocationAddress", "Street address must be at least 5 characters.");
+    if (city.length < 2) return fail("userLocationCity", "City must be at least 2 characters.");
+    if (state.length < 3 || state.length > 15) return fail("userLocationState", "State must be 3–15 characters.");
+    if (postalCode.length < 4 || postalCode.length > 15 || !/^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$/.test(postalCode))
+        return fail("userLocationPostalCode", "Postal code must be 4–15 letters, digits, spaces or hyphens.");
+    if (siteContactName.length < 2) return fail("userLocationContactName", "Site contact name must be at least 2 characters.");
+    if (!/^\+?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}$/.test(siteContactPhone))
+        return fail("userLocationContactPhone", "Enter a 10-digit phone number, e.g. 555-123-4567 or 9876543210.");
 
     const customer = Store.customers.find(c =>
         c.dbId === user.customerId || c.name === user.workspace ||
@@ -371,7 +390,7 @@ async function saveEndUserLocation() {
     try {
         if (!customer) throw new Error("Your account is not linked to a customer record.");
         await Store.createLocation({ name, customerId: customer.id, addressLine, city, state, postalCode,
-            timezone: "America/Los_Angeles", operatingHours: value("userLocationHours"), accessNotes: value("userLocationNotes") });
+            siteContactName, siteContactPhone, timezone: "America/Los_Angeles", operatingHours: value("userLocationHours"), accessNotes: value("userLocationNotes") });
     } catch (error) {
         App.showToast(error.message || "Could not add location.", "error");
         return;
