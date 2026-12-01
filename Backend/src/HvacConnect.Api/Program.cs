@@ -7,6 +7,9 @@ using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using HvacConnect.ConsoleApp;
 using HvacConnect.Core.Validation;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 var connection = builder.Configuration.GetConnectionString("DefaultConnection")
@@ -15,11 +18,34 @@ builder.Services.AddDbContext<HvacDbContext>(o => o.UseNpgsql(connection,
     x => x.MigrationsHistoryTable("__EFMigrationsHistory", HvacDbContext.SchemaName)).UseSnakeCaseNamingConvention());
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(o => {
+    o.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT",
+        Description = "Paste the accessToken returned by POST /api/auth/login." });
+    o.AddSecurityRequirement(new OpenApiSecurityRequirement { [new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" } }] = [] });
+});
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+// JWT authentication: 15-minute access tokens + rotating 7-day refresh tokens (see JwtTokenService).
+var jwtOptions = builder.Configuration.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
+using (var loggerFactory = LoggerFactory.Create(l => l.AddConsole()))
+    builder.Services.AddSingleton(new JwtTokenService(jwtOptions, JwtTokenService.ResolveSigningKey(jwtOptions, loggerFactory.CreateLogger("HvacConnect.Api.Jwt"))));
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<JwtTokenService>((o, tokens) => {
+    o.MapInboundClaims = false;
+    o.TokenValidationParameters = tokens.ValidationParameters;
+});
+// Every endpoint requires a valid access token unless it is explicitly marked AllowAnonymous.
+builder.Services.AddAuthorization(o => {
+    o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    RolePolicies.Register(o);
+});
 var app = builder.Build();
-ApiConsoleEndpoints.Map(app);
 app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+// Protected endpoints: the filter ties actingUserId-style request fields to the token's user.
+var api = app.MapGroup(string.Empty).AddEndpointFilter<ActorBindingFilter>();
+ApiConsoleEndpoints.Map(api);
 app.UseSwagger();
 app.UseSwaggerUI(options =>
 {
@@ -31,9 +57,9 @@ await using (var startupScope = app.Services.CreateAsyncScope())
     var db = startupScope.ServiceProvider.GetRequiredService<HvacDbContext>();
     await db.Database.MigrateAsync();
 }
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "HvacConnect.Api" }));
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "HvacConnect.Api" })).AllowAnonymous();
 
-app.MapPost("/api/auth/login", async (LoginRequest request, HvacDbContext db) => {
+app.MapPost("/api/auth/login", async (LoginRequest request, HvacDbContext db, JwtTokenService tokens) => {
     if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password)) return Results.Unauthorized();
     var email = request.Email.Trim().ToLowerInvariant();
     var user = await db.Users.Include(x => x.Vendor).Include(x => x.Customer).SingleOrDefaultAsync(x => x.Email == email);
@@ -45,10 +71,12 @@ app.MapPost("/api/auth/login", async (LoginRequest request, HvacDbContext db) =>
         if (user.FailedLoginCount >= 5) { user.LockoutEndAt = now.AddMinutes(15); user.FailedLoginCount = 0; }
         await db.SaveChangesAsync(); return Results.Unauthorized();
     }
-    user.FailedLoginCount = 0; user.LockoutEndAt = null; user.LastLoginAt = now; await db.SaveChangesAsync();
-    return Results.Ok(new { user = UserDto(user) });
-});
-app.MapPost("/api/auth/signup", async (SignupRequest request, HvacDbContext db) => {
+    user.FailedLoginCount = 0; user.LockoutEndAt = null; user.LastLoginAt = now;
+    var refresh = tokens.AddRefreshToken(db, user.Id);
+    await db.SaveChangesAsync();
+    return Results.Ok(SessionDto(user, tokens.CreateAccessToken(user), refresh));
+}).AllowAnonymous();
+app.MapPost("/api/auth/signup", async (SignupRequest request, HvacDbContext db, JwtTokenService tokens) => {
     var email = request.Email?.Trim().ToLowerInvariant() ?? "";
     var names = request.Name?.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
     var firstName = request.FirstName?.Trim() ?? names.ElementAtOrDefault(0) ?? "";
@@ -78,15 +106,35 @@ app.MapPost("/api/auth/signup", async (SignupRequest request, HvacDbContext db) 
     db.CanonicalCustomers.Add(customer); await db.SaveChangesAsync();
     var user = new User { FirstName = firstName, LastName = lastName, Email = email,
         PasswordHash = PasswordService.HashPassword(request.Password!), Role = UserRole.EndUser, IsActive = true, CustomerId = customer.Id };
-    db.Users.Add(user); await db.SaveChangesAsync(); await transaction.CommitAsync();
+    db.Users.Add(user); await db.SaveChangesAsync();
+    var refresh = tokens.AddRefreshToken(db, user.Id);
+    await db.SaveChangesAsync(); await transaction.CommitAsync();
     user.Customer = customer;
-    return Results.Created($"/api/auth/me/{user.Id}", new { user = UserDto(user) });
+    return Results.Created("/api/auth/me", SessionDto(user, tokens.CreateAccessToken(user), refresh));
+}).AllowAnonymous();
+app.MapPost("/api/auth/refresh", async (RefreshRequest request, HvacDbContext db, JwtTokenService tokens) => {
+    var rotated = await tokens.RotateRefreshTokenAsync(db, request.RefreshToken);
+    if (rotated is not { } session) return Results.Unauthorized();
+    return Results.Ok(SessionDto(session.User, tokens.CreateAccessToken(session.User), session.Refresh));
+}).AllowAnonymous();
+// Anonymous so a client whose access token already expired can still revoke its refresh token.
+app.MapPost("/api/auth/logout", async (RefreshRequest request, HvacDbContext db, JwtTokenService tokens) => {
+    await tokens.RevokeAsync(db, request.RefreshToken); return Results.NoContent();
+}).AllowAnonymous();
+api.MapGet("/api/auth/me", async (HttpContext http, HvacDbContext db) => {
+    var id = HvacClaims.UserId(http.User);
+    var u = await db.Users.Include(x=>x.Vendor).Include(x=>x.Customer).FirstOrDefaultAsync(x=>x.Id==id && x.IsActive);
+    return u is null ? Results.Unauthorized() : Results.Ok(UserDto(u));
 });
-app.MapGet("/api/auth/me/{id:int}", async (int id, HvacDbContext db) => { var u=await db.Users.Include(x=>x.Vendor).Include(x=>x.Customer).FirstOrDefaultAsync(x=>x.Id==id && x.IsActive); return u is null ? Results.NotFound() : Results.Ok(UserDto(u)); });
 
 // Read endpoints return compact DTOs, avoiding EF navigation cycles and keeping the wire format stable.
-app.MapGet("/api/vendors", async (HvacDbContext db) => Results.Ok(await db.Vendors.OrderBy(x=>x.BrandName).Select(x=>new { x.Id,x.VendorCode,x.BrandName,x.Region,x.Status,x.OnboardingPhase,x.PrimaryContactName,x.PrimaryContactEmail,x.PrimaryContactPhone,x.IsActive }).ToListAsync()));
-app.MapPost("/api/vendors", async (VendorInput x, HvacDbContext db) => {
+api.MapGet("/api/vendors", async (HttpContext http, HvacDbContext db) => {
+    var showContacts = RolePolicies.IsStaff(http.User);
+    return Results.Ok(await db.Vendors.OrderBy(x=>x.BrandName).Select(x=>new { x.Id,x.VendorCode,x.BrandName,x.Region,x.Status,x.OnboardingPhase,
+        PrimaryContactName = showContacts ? x.PrimaryContactName : null, PrimaryContactEmail = showContacts ? x.PrimaryContactEmail : null,
+        PrimaryContactPhone = showContacts ? x.PrimaryContactPhone : null, x.IsActive }).ToListAsync());
+});
+api.MapPost("/api/vendors", async (VendorInput x, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == x.ActingUserId && u.IsActive);
     if (actor?.Role != UserRole.SuperAdmin) return ApiResults.Forbidden();
     var name = x.BrandName?.Trim() ?? ""; var region = x.Region?.Trim() ?? "";
@@ -131,13 +179,13 @@ app.MapPost("/api/vendors", async (VendorInput x, HvacDbContext db) => {
     await db.SaveChangesAsync(); await tx.CommitAsync();
     return Results.Created($"/api/vendors/{v.Id}", new { v.Id,v.VendorCode,v.BrandName,v.Region,v.Status,v.OnboardingPhase,adminCreated = adminGiven });
 });
-app.MapGet("/api/vendors/{id:int}", async (int id,HvacDbContext db)=> { var v=await db.Vendors.Include(x=>x.Checklists).FirstOrDefaultAsync(x=>x.Id==id); return v is null?Results.NotFound():Results.Ok(new {v.Id,v.VendorCode,v.BrandName,v.Region,v.Status,v.OnboardingPhase,v.Checklists}); });
-app.MapPatch("/api/vendors/{id:int}",async(int id,VendorUpdate x,HvacDbContext db)=>{var v=await db.Vendors.FindAsync(id);if(v is null)return Results.NotFound();if(x.OnboardingPhase.HasValue)v.OnboardingPhase=x.OnboardingPhase.Value;if(x.Status.HasValue)v.Status=x.Status.Value;if(x.CutoverDate.HasValue)v.CutoverDate=x.CutoverDate;await db.SaveChangesAsync();return Results.Ok(v);});
-app.MapGet("/api/customers", async (int actingUserId, HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.Customers(db,actor).OrderBy(x=>x.CustomerName).Select(x=>new {x.Id,x.CanonicalCode,x.CustomerName,x.CustomerType,x.PrimaryContactName,x.PrimaryContactEmail,x.PrimaryContactPhone,x.BillingAddress,x.Status}).ToListAsync()); });
-app.MapGet("/api/brand-accounts",async(int actingUserId,HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.BrandAccounts(db,actor).Include(x=>x.CanonicalCustomer).Include(x=>x.Vendor).Select(x=>new {x.Id,canonicalCustomerId=x.CanonicalCustomerId,canonicalCode=x.CanonicalCustomer!.CanonicalCode,x.VendorId,vendorCode=x.Vendor!.VendorCode,vendorName=x.Vendor.BrandName,x.LocalAccountNumber,x.AccountStatus}).ToListAsync()); });
-app.MapPost("/api/customers",async(CustomerInput x,HvacDbContext db)=>{var c=new CanonicalCustomer {CanonicalCode=x.CanonicalCode,CustomerName=x.CustomerName,NormalizedName=x.CustomerName.Trim().ToUpper(),CustomerType=x.CustomerType,PrimaryContactName=x.PrimaryContactName,PrimaryContactEmail=x.PrimaryContactEmail,PrimaryContactPhone=x.PrimaryContactPhone,BillingAddress=x.BillingAddress}; db.CanonicalCustomers.Add(c); await db.SaveChangesAsync(); return Results.Created($"/api/customers/{c.Id}",c);});
-app.MapGet("/api/locations",async(int actingUserId,HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.Locations(db,actor).Include(x=>x.Customer).Include(x=>x.PrimaryVendor).Select(x=>new {x.Id,x.SiteCode,x.SiteName,x.SiteType,x.CanonicalCustomerId,customerName=x.Customer!.CustomerName,x.PrimaryVendorId,vendorName=x.PrimaryVendor==null?null:x.PrimaryVendor.BrandName,x.AddressLine,x.City,x.State,x.PostalCode,x.TimeZone,x.OperatingHours,x.AccessInstructions,x.IsActive}).ToListAsync()); });
-app.MapPost("/api/locations", async (LocationInput x, HvacDbContext db) => {
+api.MapGet("/api/vendors/{id:int}", async (int id,HttpContext http,HvacDbContext db)=> { if(!RolePolicies.IsStaff(http.User)||!RolePolicies.CanAccessVendor(http.User,id))return ApiResults.Forbidden(); var v=await db.Vendors.Include(x=>x.Checklists).FirstOrDefaultAsync(x=>x.Id==id); return v is null?Results.NotFound():Results.Ok(new {v.Id,v.VendorCode,v.BrandName,v.Region,v.Status,v.OnboardingPhase,Checklists=v.Checklists.OrderBy(c=>c.Phase).ThenBy(c=>c.SortOrder).Select(c=>new {c.Id,c.TaskCode,c.Phase,c.TaskDescription,c.SortOrder,c.IsCompleted,c.CompletedByUserId,c.CompletedAt})}); });
+api.MapPatch("/api/vendors/{id:int}",async(int id,VendorUpdate x,HvacDbContext db)=>{var v=await db.Vendors.FindAsync(id);if(v is null)return Results.NotFound();if(x.OnboardingPhase.HasValue)v.OnboardingPhase=x.OnboardingPhase.Value;if(x.Status.HasValue)v.Status=x.Status.Value;if(x.CutoverDate.HasValue)v.CutoverDate=x.CutoverDate;await db.SaveChangesAsync();return Results.Ok(v);}).RequireAuthorization(RolePolicies.SuperAdmin);
+api.MapGet("/api/customers", async (int actingUserId, HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.Customers(db,actor).OrderBy(x=>x.CustomerName).Select(x=>new {x.Id,x.CanonicalCode,x.CustomerName,x.CustomerType,x.PrimaryContactName,x.PrimaryContactEmail,x.PrimaryContactPhone,x.BillingAddress,x.Status}).ToListAsync()); });
+api.MapGet("/api/brand-accounts",async(int actingUserId,HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.BrandAccounts(db,actor).Include(x=>x.CanonicalCustomer).Include(x=>x.Vendor).Select(x=>new {x.Id,canonicalCustomerId=x.CanonicalCustomerId,canonicalCode=x.CanonicalCustomer!.CanonicalCode,x.VendorId,vendorCode=x.Vendor!.VendorCode,vendorName=x.Vendor.BrandName,x.LocalAccountNumber,x.AccountStatus}).ToListAsync()); });
+api.MapPost("/api/customers",async(CustomerInput x,HvacDbContext db)=>{var c=new CanonicalCustomer {CanonicalCode=x.CanonicalCode,CustomerName=x.CustomerName,NormalizedName=x.CustomerName.Trim().ToUpper(),CustomerType=x.CustomerType,PrimaryContactName=x.PrimaryContactName,PrimaryContactEmail=x.PrimaryContactEmail,PrimaryContactPhone=x.PrimaryContactPhone,BillingAddress=x.BillingAddress}; db.CanonicalCustomers.Add(c); await db.SaveChangesAsync(); return Results.Created($"/api/customers/{c.Id}",c);}).RequireAuthorization(RolePolicies.SuperAdmin);
+api.MapGet("/api/locations",async(int actingUserId,HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.Locations(db,actor).Include(x=>x.Customer).Include(x=>x.PrimaryVendor).Select(x=>new {x.Id,x.SiteCode,x.SiteName,x.SiteType,x.CanonicalCustomerId,customerName=x.Customer!.CustomerName,x.PrimaryVendorId,vendorName=x.PrimaryVendor==null?null:x.PrimaryVendor.BrandName,x.AddressLine,x.City,x.State,x.PostalCode,x.TimeZone,x.OperatingHours,x.AccessInstructions,x.IsActive}).ToListAsync()); });
+api.MapPost("/api/locations", async (LocationInput x, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == x.ActingUserId && u.IsActive);
     if (actor is null) return Results.Unauthorized();
     var customerId = actor.Role == UserRole.EndUser ? actor.CustomerId : x.CanonicalCustomerId;
@@ -155,8 +203,8 @@ app.MapPost("/api/locations", async (LocationInput x, HvacDbContext db) => {
         TimeZone=x.TimeZone??"America/New_York",OperatingHours=x.OperatingHours,SiteContactName=x.SiteContactName,SiteContactPhone=x.SiteContactPhone,AccessInstructions=x.AccessInstructions };
     db.SiteLocations.Add(s); await db.SaveChangesAsync(); return Results.Created($"/api/locations/{s.Id}",s);
 });
-app.MapGet("/api/assets",async(int actingUserId,HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.Assets(db,actor).Include(x=>x.SiteLocation).ThenInclude(x=>x!.Customer).Select(x=>new {x.Id,x.AssetTag,x.Category,x.Manufacturer,x.ModelNumber,x.SerialNumber,x.RefrigerantType,x.Status,x.SiteLocationId,locationName=x.SiteLocation!.SiteName,customerName=x.SiteLocation.Customer!.CustomerName,x.InstallDate,x.WarrantyEndDate}).ToListAsync()); });
-app.MapPost("/api/assets", async (AssetInput x, HvacDbContext db) => {
+api.MapGet("/api/assets",async(int actingUserId,HvacDbContext db)=>{ var actor=await ApiScope.ActorAsync(db,actingUserId); if(actor is null)return Results.Unauthorized(); return Results.Ok(await ApiScope.Assets(db,actor).Include(x=>x.SiteLocation).ThenInclude(x=>x!.Customer).Select(x=>new {x.Id,x.AssetTag,x.Category,x.Manufacturer,x.ModelNumber,x.SerialNumber,x.RefrigerantType,x.Status,x.SiteLocationId,locationName=x.SiteLocation!.SiteName,customerName=x.SiteLocation.Customer!.CustomerName,x.InstallDate,x.WarrantyEndDate}).ToListAsync()); });
+api.MapPost("/api/assets", async (AssetInput x, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == x.ActingUserId && u.IsActive);
     if (actor is null) return Results.Unauthorized();
     var site = await db.SiteLocations.FirstOrDefaultAsync(s => s.Id == x.SiteLocationId && s.IsActive);
@@ -175,7 +223,7 @@ app.MapPost("/api/assets", async (AssetInput x, HvacDbContext db) => {
     return Results.Created($"/api/assets/{a.Id}",new {a.Id,a.AssetTag,a.Category,a.Manufacturer,a.ModelNumber,a.SerialNumber,a.RefrigerantType,a.Status,a.SiteLocationId,
         locationName=site.SiteName,a.InstallDate,a.WarrantyEndDate,a.SourceVendorId,a.CreatedAt});
 });
-app.MapGet("/api/tickets", async (int actingUserId, int? ownerCoordinatorId, int? assignedTechnicianId, int? vendorId, bool? unclaimedOnly, bool? myClaimed, TicketStatus? status, HvacDbContext db) => {
+api.MapGet("/api/tickets", async (int actingUserId, int? ownerCoordinatorId, int? assignedTechnicianId, int? vendorId, bool? unclaimedOnly, bool? myClaimed, TicketStatus? status, HvacDbContext db) => {
     var query = db.ServiceTickets.AsQueryable();
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == actingUserId && u.IsActive);
     if (actor is null) return Results.Unauthorized();
@@ -195,7 +243,7 @@ app.MapGet("/api/tickets", async (int actingUserId, int? ownerCoordinatorId, int
         t.CanonicalCustomerId,t.customerName,t.customerCode,t.SiteLocationId,t.siteCode,t.locationName,t.AssetEquipmentId,t.assetTag,t.VendorId,t.vendorCode,t.vendorName,
         t.RaisedByUserId,t.raisedBy,t.AssignedTechnicianId,t.technicianName,t.OwnerCoordinatorId,t.ownerCoordinator,t.ClaimedAt,t.AssignedByUserId,t.AssignedAt,t.TargetResolutionAt,t.ResolvedAt,t.ResolutionNotes,t.CreatedAt }));
 });
-app.MapGet("/api/tickets/{id:int}", async (int id, int actingUserId, HvacDbContext db) => {
+api.MapGet("/api/tickets/{id:int}", async (int id, int actingUserId, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == actingUserId && u.IsActive);
     if (actor is null) return Results.Unauthorized();
     var t = await db.ServiceTickets.Include(x=>x.Customer).Include(x=>x.SiteLocation).Include(x=>x.Asset).Include(x=>x.Vendor)
@@ -216,7 +264,7 @@ app.MapGet("/api/tickets/{id:int}", async (int id, int actingUserId, HvacDbConte
         t.AssignedByUserId,assignedBy=t.AssignedByUser is null?null:$"{t.AssignedByUser.FirstName} {t.AssignedByUser.LastName}",t.AssignedAt,
         comments=t.Comments.Where(c=>actor.Role!=UserRole.EndUser||!c.IsInternalOnly).OrderBy(c=>c.CreatedAt).Select(c=>new {c.Id,c.TicketId,author=c.AuthorUser==null?"System":c.AuthorUser.FirstName+" "+c.AuthorUser.LastName,role=c.AuthorUser==null?"System":c.AuthorUser.Role.ToString(),commentType=c.CommentType.ToString(),text=c.CommentText,isInternal=c.IsInternalOnly,time=c.CreatedAt}) });
 });
-app.MapPost("/api/tickets", async (TicketInput x, HvacDbContext db) => {
+api.MapPost("/api/tickets", async (TicketInput x, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == x.ActingUserId && u.IsActive);
     if (actor is null) return Results.Unauthorized();
     if(actor.Role is UserRole.Technician) return ApiResults.Forbidden();
@@ -245,7 +293,7 @@ app.MapPost("/api/tickets", async (TicketInput x, HvacDbContext db) => {
     return Results.Created($"/api/tickets/{ticket.Id}", new { ticket.Id, ticket.TicketNumber, ticket.Status, ticket.Priority,
         ticket.CanonicalCustomerId, ticket.SiteLocationId, ticket.AssetEquipmentId, ticket.VendorId, ticket.TargetResponseAt, ticket.TargetResolutionAt });
 });
-app.MapPatch("/api/tickets/{id:int}", async (int id, TicketUpdate x, HvacDbContext db) => {
+api.MapPatch("/api/tickets/{id:int}", async (int id, TicketUpdate x, HvacDbContext db) => {
     if (x.Status.HasValue) return await ApiConsoleEndpoints.UpdateTicketStatus(id, new TicketStatusInput(x.ActingUserId, x.Status.Value, x.ResolutionNotes), db);
     if (x.AssignedTechnicianId.HasValue) return Results.BadRequest(new { message = "Use POST /api/tickets/{id}/assign to apply console assignment rules." });
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == x.ActingUserId && u.IsActive);
@@ -258,7 +306,7 @@ app.MapPatch("/api/tickets/{id:int}", async (int id, TicketUpdate x, HvacDbConte
     if (x.Priority.HasValue) t.Priority = x.Priority.Value;
     t.UpdatedAt = DateTime.UtcNow; await db.SaveChangesAsync(); return Results.Ok(t);
 });
-app.MapPost("/api/tickets/{id:int}/claim", async (int id, TicketClaimInput input, HvacDbContext db) => {
+api.MapPost("/api/tickets/{id:int}/claim", async (int id, TicketClaimInput input, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == input.CoordinatorId && u.IsActive &&
         (u.Role == UserRole.ServiceCoordinator || u.Role == UserRole.SuperAdmin));
     if (actor is null) return Results.BadRequest(new { message = "An active service coordinator or super admin is required." });
@@ -276,7 +324,7 @@ app.MapPost("/api/tickets/{id:int}/claim", async (int id, TicketClaimInput input
     await transaction.CommitAsync();
     return Results.Ok(new { ticketId = id, ownerCoordinatorId = actor.Id, claimedAt = now });
 });
-app.MapPost("/api/tickets/{id:int}/takeover", async (int id, TicketTakeoverInput input, HvacDbContext db) => {
+api.MapPost("/api/tickets/{id:int}/takeover", async (int id, TicketTakeoverInput input, HvacDbContext db) => {
     var reason = input.Reason?.Trim() ?? "";
     if (reason.Length < 5 || reason.Length > 500)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["Takeover reason must be between 5 and 500 characters."] });
@@ -301,7 +349,7 @@ app.MapPost("/api/tickets/{id:int}/takeover", async (int id, TicketTakeoverInput
     await transaction.CommitAsync();
     return Results.Ok(new { ticketId = id, ownerCoordinatorId = actor.Id, claimedAt = now });
 });
-app.MapPost("/api/tickets/{id:int}/comments", async (int id, CommentInput x, HvacDbContext db) => {
+api.MapPost("/api/tickets/{id:int}/comments", async (int id, CommentInput x, HvacDbContext db) => {
     var text = x.CommentText?.Trim() ?? "";
     if (text.Length < 2 || text.Length > 2000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["commentText"] = ["Comment text must be 2–2000 characters."] });
     var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == x.AuthorUserId && u.IsActive);
@@ -317,7 +365,7 @@ app.MapPost("/api/tickets/{id:int}/comments", async (int id, CommentInput x, Hva
     db.TicketComments.Add(c); await db.SaveChangesAsync();
     return Results.Created($"/api/tickets/{id}/comments/{c.Id}", new { c.Id,c.TicketId,c.AuthorUserId,commentType=c.CommentType.ToString(),c.CommentText,c.IsInternalOnly,c.CreatedAt });
 });
-app.MapGet("/api/comments",async(int actingUserId,HvacDbContext db)=>{
+api.MapGet("/api/comments",async(int actingUserId,HvacDbContext db)=>{
     var actor=await db.Users.FirstOrDefaultAsync(u=>u.Id==actingUserId&&u.IsActive);if(actor is null)return Results.Unauthorized();
     var query=db.TicketComments.Include(c=>c.AuthorUser).Include(c=>c.Ticket).AsQueryable();
     if(actor.Role==UserRole.EndUser)query=query.Where(c=>c.Ticket!.CanonicalCustomerId==actor.CustomerId&&!c.IsInternalOnly);
@@ -325,7 +373,7 @@ app.MapGet("/api/comments",async(int actingUserId,HvacDbContext db)=>{
     else if(actor.Role==UserRole.VendorAdmin)query=query.Where(c=>c.Ticket!.VendorId==actor.VendorId||c.Ticket.RaisedByUser!.VendorId==actor.VendorId);
     return Results.Ok(await query.OrderBy(x=>x.CreatedAt).Select(x=>new {x.Id,ticketId=x.Ticket!.TicketNumber,author=x.AuthorUser!.FirstName+" "+x.AuthorUser.LastName,role=x.AuthorUser.Role.ToString(),commentType=x.CommentType.ToString(),time=x.CreatedAt,text=x.CommentText,isInternal=x.IsInternalOnly}).ToListAsync());
 });
-app.MapGet("/api/technicians", async (int actingUserId, int? vendorId, HvacDbContext db) => {
+api.MapGet("/api/technicians", async (int actingUserId, int? vendorId, HvacDbContext db) => {
     var actor=await db.Users.FirstOrDefaultAsync(u=>u.Id==actingUserId&&u.IsActive);
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator))return ApiResults.Forbidden();
     var query = db.Users.Where(x => x.Role == UserRole.Technician).Include(x => x.Vendor).AsQueryable();
@@ -336,7 +384,7 @@ app.MapGet("/api/technicians", async (int actingUserId, int? vendorId, HvacDbCon
             x.AvailabilityStatus, x.VendorId, vendorCode = x.Vendor == null ? null : x.Vendor.VendorCode,
             vendorName = x.Vendor == null ? null : x.Vendor.BrandName, x.IsActive }).ToListAsync());
 });
-app.MapPost("/api/technicians", async (TechnicianInput x, HvacDbContext db) => {
+api.MapPost("/api/technicians", async (TechnicianInput x, HvacDbContext db) => {
     var actor = await db.Users.FirstOrDefaultAsync(u=>u.Id==x.ActingUserId&&u.IsActive);
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator))return ApiResults.Forbidden();
     if(actor.Role==UserRole.VendorAdmin&&actor.VendorId!=x.VendorId||actor.Role==UserRole.ServiceCoordinator&&actor.VendorId.HasValue&&actor.VendorId!=x.VendorId)return ApiResults.Forbidden();
@@ -357,7 +405,7 @@ app.MapPost("/api/technicians", async (TechnicianInput x, HvacDbContext db) => {
     await db.SaveChangesAsync();
     return Results.Created($"/api/technicians/{user.Id}", StaffDto(user));
 });
-app.MapGet("/api/coordinators", async (int actingUserId, int? vendorId, HvacDbContext db) => {
+api.MapGet("/api/coordinators", async (int actingUserId, int? vendorId, HvacDbContext db) => {
     var actor=await db.Users.FirstOrDefaultAsync(u=>u.Id==actingUserId&&u.IsActive);
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator))return ApiResults.Forbidden();
     var query = db.Users.Where(x => x.Role == UserRole.ServiceCoordinator).Include(x => x.Vendor).AsQueryable();
@@ -368,7 +416,7 @@ app.MapGet("/api/coordinators", async (int actingUserId, int? vendorId, HvacDbCo
             vendorCode = x.Vendor == null ? null : x.Vendor.VendorCode, vendorName = x.Vendor == null ? null : x.Vendor.BrandName,
             x.IsActive, x.CreatedAt }).ToListAsync());
 });
-app.MapPost("/api/coordinators", async (CoordinatorInput x, HvacDbContext db) => {
+api.MapPost("/api/coordinators", async (CoordinatorInput x, HvacDbContext db) => {
     var actor=await db.Users.FirstOrDefaultAsync(u=>u.Id==x.ActingUserId&&u.IsActive);
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin))return ApiResults.Forbidden();
     if(actor.Role==UserRole.VendorAdmin&&actor.VendorId!=x.VendorId)return ApiResults.Forbidden();
@@ -387,8 +435,8 @@ app.MapPost("/api/coordinators", async (CoordinatorInput x, HvacDbContext db) =>
     await db.SaveChangesAsync();
     return Results.Created($"/api/coordinators/{user.Id}", StaffDto(user, vendor.BrandName, vendor.VendorCode));
 });
-app.MapGet("/api/onboarding",async(HvacDbContext db)=>Results.Ok(await db.VendorOnboardingChecklists.Include(x=>x.Vendor).OrderBy(x=>x.SortOrder).Select(x=>new {x.Id,x.VendorId,vendorCode=x.Vendor!.VendorCode,x.TaskCode,x.Phase,x.TaskDescription,x.SortOrder,x.IsCompleted,x.CompletedByUserId,x.CompletedAt}).ToListAsync()));
-app.MapPatch("/api/onboarding/{id:int}", async (int id, OnboardingUpdate x, HvacDbContext db) => {
+api.MapGet("/api/onboarding",async(HttpContext http,HvacDbContext db)=>Results.Ok(await db.VendorOnboardingChecklists.Include(x=>x.Vendor).Where(x=>RolePolicies.VendorFilter(http.User)==null||x.VendorId==RolePolicies.VendorFilter(http.User)).OrderBy(x=>x.SortOrder).Select(x=>new {x.Id,x.VendorId,vendorCode=x.Vendor!.VendorCode,x.TaskCode,x.Phase,x.TaskDescription,x.SortOrder,x.IsCompleted,x.CompletedByUserId,x.CompletedAt}).ToListAsync())).RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapPatch("/api/onboarding/{id:int}", async (int id, OnboardingUpdate x, HvacDbContext db) => {
     var item = await db.VendorOnboardingChecklists.Include(c => c.Vendor).FirstOrDefaultAsync(c => c.Id == id);
     if (item is null) return Results.NotFound();
     var actorId = x.ActingUserId ?? x.CompletedByUserId;
@@ -417,8 +465,10 @@ app.MapPatch("/api/onboarding/{id:int}", async (int id, OnboardingUpdate x, Hvac
     }
     await db.SaveChangesAsync(); return Results.Ok(item);
 });
-app.MapGet("/api/imports",async(HvacDbContext db)=>Results.Ok(await db.ImportJobs.Include(x=>x.Vendor).OrderByDescending(x=>x.CreatedAt).Select(x=>new {x.Id,x.JobCode,x.EntityType,x.Status,x.OriginalFileName,x.TotalRows,x.ValidRows,x.WarningRows,x.ErrorRows,x.DuplicateRows,x.CreatedAt,vendorName=x.Vendor!.BrandName}).ToListAsync()));
-app.MapPost("/api/imports", async (HttpRequest request, HvacDbContext db) => {
+api.MapGet("/api/imports",async(HttpContext http,HvacDbContext db)=>{ var vendorFilter=RolePolicies.VendorFilter(http.User);
+    return Results.Ok(await db.ImportJobs.Include(x=>x.Vendor).Where(x=>vendorFilter==null||x.VendorId==vendorFilter).OrderByDescending(x=>x.CreatedAt).Select(x=>new {x.Id,x.JobCode,x.EntityType,x.Status,x.OriginalFileName,x.TotalRows,x.ValidRows,x.WarningRows,x.ErrorRows,x.DuplicateRows,x.CreatedAt,vendorName=x.Vendor!.BrandName}).ToListAsync());
+}).RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapPost("/api/imports", async (HttpRequest request, HvacDbContext db) => {
     var form = await request.ReadFormAsync();
     var file = form.Files.GetFile("file");
     if (file is null || file.Length == 0 || file.Length > 10 * 1024 * 1024) return Results.BadRequest(new { message = "Select a non-empty import file up to 10 MB." });
@@ -450,10 +500,11 @@ app.MapPost("/api/imports", async (HttpRequest request, HvacDbContext db) => {
     } catch (InvalidDataException ex) { return Results.BadRequest(new { message = ex.Message }); }
       catch (Exception ex) { return Results.BadRequest(new { message = $"Unable to parse import file: {ex.Message}" }); }
     finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
-}).DisableAntiforgery();
-app.MapPatch("/api/imports/{id:int}", async (int id, ImportUpdate x, HvacDbContext db) => {
+}).DisableAntiforgery().RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapPatch("/api/imports/{id:int}", async (int id, ImportUpdate x, HttpContext http, HvacDbContext db) => {
     var job = await db.ImportJobs.FindAsync(id);
     if (job is null) return Results.NotFound();
+    if (!RolePolicies.CanAccessVendor(http.User, job.VendorId)) return ApiResults.Forbidden();
     if (x.MappingConfigJson is not null) job.MappingConfigJson = x.MappingConfigJson;
     if (x.BatchDescription is not null) job.BatchDescription = x.BatchDescription;
     if (x.Status == ImportJobStatus.Validated) {
@@ -552,10 +603,11 @@ app.MapPatch("/api/imports/{id:int}", async (int id, ImportUpdate x, HvacDbConte
     if (x.Status.HasValue && x.Status != ImportJobStatus.Validated) job.Status=x.Status.Value;
     await db.SaveChangesAsync();
     return Results.Ok(new { job.Id, job.JobCode, job.Status, job.MappingConfigJson });
-});
-app.MapPost("/api/imports/{id:int}/commit", async (int id, HvacDbContext db) => {
+}).RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapPost("/api/imports/{id:int}/commit", async (int id, HttpContext http, HvacDbContext db) => {
     var job = await db.ImportJobs.Include(j => j.Rows).Include(j=>j.Vendor).FirstOrDefaultAsync(j => j.Id == id);
     if (job is null) return Results.NotFound();
+    if (!RolePolicies.CanAccessVendor(http.User, job.VendorId)) return ApiResults.Forbidden();
     if (job.Status != ImportJobStatus.Validated || job.ErrorRows > 0)
         return Results.Conflict(new { message = "Validate the import and resolve all row errors before committing." });
     if (job.EntityType == "Contracts")
@@ -621,9 +673,9 @@ app.MapPost("/api/imports/{id:int}/commit", async (int id, HvacDbContext db) => 
     await transaction.CommitAsync();
     await VendorOnboardingChecklistService.RefreshAutomaticMilestonesAsync(db,job.VendorId,job.UploadedByUserId);
     return Results.Ok(new { job.Id, job.JobCode, status = job.Status.ToString(), recordsCreated = created });
-});
-app.MapGet("/api/duplicates",async(HvacDbContext db)=>Results.Ok(await db.DuplicateCandidates.Include(x=>x.ExistingCanonicalCustomer).Where(x=>x.Decision==DuplicateDecision.PendingReview).Select(x=>new {x.Id,x.DuplicateCode,x.CandidateName,x.AccountNumber,x.Email,x.Phone,x.ConfidenceScore,x.ConfidenceLevel,x.MatchReason,existingCustomer=x.ExistingCanonicalCustomer!.CustomerName,x.Decision}).ToListAsync()));
-app.MapPost("/api/duplicates/{id:int}/decision", async (int id, DuplicateDecisionInput x, HvacDbContext db) => {
+}).RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapGet("/api/duplicates",async(HttpContext http,HvacDbContext db)=>Results.Ok(await db.DuplicateCandidates.Include(x=>x.ExistingCanonicalCustomer).Where(x=>x.Decision==DuplicateDecision.PendingReview&&(RolePolicies.VendorFilter(http.User)==null||x.CandidateVendorId==RolePolicies.VendorFilter(http.User))).Select(x=>new {x.Id,x.DuplicateCode,x.CandidateName,x.AccountNumber,x.Email,x.Phone,x.ConfidenceScore,x.ConfidenceLevel,x.MatchReason,existingCustomer=x.ExistingCanonicalCustomer!.CustomerName,x.Decision}).ToListAsync())).RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapPost("/api/duplicates/{id:int}/decision", async (int id, DuplicateDecisionInput x, HvacDbContext db) => {
     var reviewerId=x.ActingUserId??x.UserId;
     var actor=reviewerId.HasValue?await db.Users.FirstOrDefaultAsync(u=>u.Id==reviewerId&&u.IsActive):null;
     if(actor is null||actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin))return ApiResults.Forbidden();
@@ -649,18 +701,22 @@ app.MapPost("/api/duplicates/{id:int}/decision", async (int id, DuplicateDecisio
     await VendorOnboardingChecklistService.RefreshAutomaticMilestonesAsync(db,job.VendorId,actor.Id);
     await tx.CommitAsync();
     return Results.Ok(new {d.Id,d.Decision,d.ReviewNotes,d.ReviewedAt,matchOutcome=row.MatchOutcome,job.Status,job.UpdatedRows,job.SkippedRows,job.DuplicateRows});
-});
-app.MapGet("/api/audit",async(HvacDbContext db)=>Results.Ok(await db.SiteLocationHistories.OrderByDescending(x=>x.EffectiveDate).Take(200).Select(x=>new {x.Id,x.SiteLocationId,x.ChangeType,x.ReasonNotes,x.EffectiveDate,x.ChangedByUserId}).ToListAsync()));
-app.MapGet("/api/dashboard/summary",async(HvacDbContext db)=>Results.Ok(new {vendors=await db.Vendors.CountAsync(),customers=await db.CanonicalCustomers.CountAsync(),locations=await db.SiteLocations.CountAsync(),assets=await db.AssetEquipment.CountAsync(),openTickets=await db.ServiceTickets.CountAsync(x=>x.Status==TicketStatus.Open||x.Status==TicketStatus.Assigned||x.Status==TicketStatus.InProgress),slaBreaches=await db.ServiceTickets.CountAsync(x=>x.SLAState==SLAState.Breached),pendingDuplicates=await db.DuplicateCandidates.CountAsync(x=>x.Decision==DuplicateDecision.PendingReview)}));
+}).RequireAuthorization(RolePolicies.DataOnboarding);
+api.MapGet("/api/audit",async(HvacDbContext db)=>Results.Ok(await db.SiteLocationHistories.OrderByDescending(x=>x.EffectiveDate).Take(200).Select(x=>new {x.Id,x.SiteLocationId,x.ChangeType,x.ReasonNotes,x.EffectiveDate,x.ChangedByUserId}).ToListAsync())).RequireAuthorization(RolePolicies.SuperAdmin);
+api.MapGet("/api/dashboard/summary",async(HvacDbContext db)=>Results.Ok(new {vendors=await db.Vendors.CountAsync(),customers=await db.CanonicalCustomers.CountAsync(),locations=await db.SiteLocations.CountAsync(),assets=await db.AssetEquipment.CountAsync(),openTickets=await db.ServiceTickets.CountAsync(x=>x.Status==TicketStatus.Open||x.Status==TicketStatus.Assigned||x.Status==TicketStatus.InProgress),slaBreaches=await db.ServiceTickets.CountAsync(x=>x.SLAState==SLAState.Breached),pendingDuplicates=await db.DuplicateCandidates.CountAsync(x=>x.Decision==DuplicateDecision.PendingReview)})).RequireAuthorization(RolePolicies.SuperAdmin);
 app.Run();
 
 static object UserDto(User u)=>new {u.Id,email=u.Email,name=$"{u.FirstName} {u.LastName}",u.FirstName,u.LastName,role=u.Role.ToString(),u.VendorId,vendorCode=u.Vendor?.VendorCode,vendorName=u.Vendor?.BrandName,u.CustomerId,customerName=u.Customer?.CustomerName,u.EmployeeCode,u.Specialisation};
+static object SessionDto(User u, (string Token, DateTime ExpiresAt) access, IssuedRefreshToken refresh) => new {
+    user = UserDto(u), accessToken = access.Token, accessTokenExpiresAt = access.ExpiresAt,
+    refreshToken = refresh.Token, refreshTokenExpiresAt = refresh.ExpiresAt };
 static object StaffDto(User u, string? vendorName = null, string? vendorCode = null) => new {
     u.Id, u.EmployeeCode, u.FirstName, u.LastName, u.Email, u.PhoneNumber, u.Specialisation,
     role = u.Role.ToString(), u.VendorId, vendorCode = u.Vendor?.VendorCode ?? vendorCode,
     vendorName = u.Vendor?.BrandName ?? vendorName, u.IsActive, u.CreatedAt
 };
 record LoginRequest(string? Email,string? Password);
+record RefreshRequest(string? RefreshToken);
 record SignupRequest(string? Name,string? Email,string? Password,string? FirstName = null,string? LastName = null,string? CompanyName = null,string? BillingAddress = null);
 record VendorInput(string? VendorCode,string? BrandName,string? Region,string? LegalEntityName,string? PrimaryContactName,string? PrimaryContactEmail,string? PrimaryContactPhone,int ActingUserId,string? AdminFirstName = null,string? AdminLastName = null,string? AdminEmail = null,string? AdminPassword = null);
 record CustomerInput(string CanonicalCode,string CustomerName,CustomerType CustomerType,string? PrimaryContactName,string? PrimaryContactEmail,string? PrimaryContactPhone,string? BillingAddress);

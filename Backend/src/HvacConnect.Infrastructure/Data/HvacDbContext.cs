@@ -25,6 +25,7 @@ public class HvacDbContext : DbContext
     public DbSet<DuplicateCandidate> DuplicateCandidates => Set<DuplicateCandidate>();
     public DbSet<VendorOnboardingChecklist> VendorOnboardingChecklists => Set<VendorOnboardingChecklist>();
     public DbSet<VendorMappingTemplate> VendorMappingTemplates => Set<VendorMappingTemplate>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -332,6 +333,22 @@ public class HvacDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(m => m.VendorId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Configure RefreshTokens (hashed, rotated on every use)
+        modelBuilder.Entity<RefreshToken>(b =>
+        {
+            b.ToTable("refresh_tokens");
+            b.HasKey(t => t.Id);
+            b.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+            b.Property(t => t.ReplacedByTokenHash).HasMaxLength(64);
+            b.HasIndex(t => t.TokenHash).IsUnique();
+            b.HasIndex(t => t.UserId);
+
+            b.HasOne(t => t.User)
+                .WithMany()
+                .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

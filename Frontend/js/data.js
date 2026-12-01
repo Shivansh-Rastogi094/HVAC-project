@@ -26,11 +26,18 @@ const Store = {
         if (!window.HvacApi) return;
         const currentUser = Auth.getCurrentUser();
         const actingUserId = currentUser?.id;
-        const canViewStaff = ["superadmin", "vendoradmin", "coordinator"].includes(currentUser?.roleKey);
+        // Only request what the API authorizes for this role; a 403 would otherwise fail the whole load.
+        const role = currentUser?.roleKey;
+        const canViewStaff = ["superadmin", "vendoradmin", "coordinator"].includes(role);
+        const canManageData = ["superadmin", "vendoradmin"].includes(role);
+        const isSuperAdmin = role === "superadmin";
+        const none = () => Promise.resolve([]);
         const [vendors, customers, brandAccounts, locations, assets, technicians, coordinators, tickets, comments, imports, duplicates, audit, onboarding] = await Promise.all([
             HvacApi.vendors(), HvacApi.customers(actingUserId), HvacApi.brandAccounts(actingUserId), HvacApi.locations(actingUserId), HvacApi.assets(actingUserId),
-            canViewStaff ? HvacApi.technicians(null, actingUserId) : Promise.resolve([]), canViewStaff ? HvacApi.coordinators(null, actingUserId) : Promise.resolve([]),
-            HvacApi.tickets({ actingUserId }), HvacApi.comments(actingUserId), HvacApi.imports(), HvacApi.duplicates(), HvacApi.audit(), HvacApi.onboarding()
+            canViewStaff ? HvacApi.technicians(null, actingUserId) : none(), canViewStaff ? HvacApi.coordinators(null, actingUserId) : none(),
+            HvacApi.tickets({ actingUserId }), HvacApi.comments(actingUserId),
+            canManageData ? HvacApi.imports() : none(), canManageData ? HvacApi.duplicates() : none(),
+            isSuperAdmin ? HvacApi.audit() : none(), canManageData ? HvacApi.onboarding() : none()
         ]);
         const pretty = value => String(value || "").replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ");
         const dateText = value => value ? new Date(value).toLocaleString() : "";

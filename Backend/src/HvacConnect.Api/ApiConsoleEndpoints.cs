@@ -10,7 +10,7 @@ internal static class ApiConsoleEndpoints
     private static readonly HashSet<string> AutomaticMilestones = new(StringComparer.OrdinalIgnoreCase)
         { "vendor_profile", "imports_staged", "duplicates_resolved", "registry_committed", "quality_95" };
 
-    public static void Map(WebApplication app)
+    public static void Map(IEndpointRouteBuilder app)
     {
         app.MapPost("/api/tickets/{id:int}/reopen", ReopenTicket);
         app.MapGet("/api/tickets/{id:int}/technician-suggestions", TechnicianSuggestions);
