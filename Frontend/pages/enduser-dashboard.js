@@ -5,12 +5,13 @@ window.Pages = window.Pages || {};
 
 window.Pages["enduser-dashboard"] = function() {
     const user = Auth.getCurrentUser();
-    const customerName = user && user.roleKey === "enduser" ? user.workspace : "Apex Retail Group";
     const customer = Store.customers.find(item =>
         item.dbId === user?.customerId ||
         item.id === user?.customerId ||
-        item.name === customerName
+        item.name === user?.customerName ||
+        item.name === user?.workspace
     );
+    const customerName = customer?.name || user?.customerName || user?.workspace || "Your organization";
     const mySites = Store.locations.filter(location =>
         customer
             ? location.customerId === customer.id || location.customerName === customer.name
@@ -25,11 +26,12 @@ window.Pages["enduser-dashboard"] = function() {
     );
     const activeStatuses = ["Open", "Assigned", "In Progress"];
     const activeRequests = myTickets.filter(ticket => activeStatuses.includes(ticket.status));
+    const cities = [...new Set(mySites.map(l => l.city).filter(Boolean))];
 
     const kpiItems = [
         ["Registered Equipment", myAssets.length, "Across your facilities", "▣"],
         ["Active Service Requests", activeRequests.length, "Being serviced by vendor", "▤"],
-        ["Maintained Locations", mySites.length, "Customer sites in your portfolio", "⌖"],
+        ["Maintained Locations", mySites.length, cities.length ? cities.slice(0, 3).join(" · ") + (cities.length > 3 ? " …" : "") : "Customer sites in your portfolio", "⌖"],
         ["Completed Repairs", myTickets.filter(ticket => ticket.status === "Closed" || ticket.status === "Resolved").length, "Historical jobs", "✓"]
     ];
 
@@ -97,11 +99,11 @@ window.Pages["enduser-dashboard"] = function() {
                 ${UI.table(
                     ["Ticket ID", "Equipment Unit", "Reported Issue", "Status", "Vendor"],
                     myTickets.map(t => [
-                        `<b>${t.id}</b>`,
+                        `<a href="#" onclick="App.openTicketDetail('${t.id}'); return false;"><b>${t.id}</b></a>`,
                         t.assetName,
                         t.title,
                         UI.badge(t.status),
-                        t.vendorName,
+                        t.vendorName || "Awaiting dispatch",
                     ])
                 )}
             </article>
@@ -159,7 +161,7 @@ window.Pages["enduser-dashboard"] = function() {
                 </div>
                 <div style="font-size: 13px; line-height: 1.6; color: #475569;">
                     <p style="margin-bottom: 12px;">
-                        For critical temperature failures (walk-in coolers, freezer racks, or hospital chillers), submit a <b>Critical Priority</b> ticket to trigger our 2-hour response SLA watchdog.
+                        For critical temperature failures (walk-in coolers, freezer racks, or hospital chillers), submit a <b>Critical Priority</b> ticket for the fastest response and resolution targets.
                     </p>
                     <button class="btn primary" onclick="App.openCreateTicketModal()">Submit Emergency Request</button>
                 </div>

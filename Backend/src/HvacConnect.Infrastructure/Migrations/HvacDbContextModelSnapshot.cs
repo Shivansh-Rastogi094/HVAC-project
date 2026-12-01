@@ -597,6 +597,55 @@ namespace HvacConnect.Infrastructure.Migrations
                     b.ToTable("import_rows", "Staging");
                 });
 
+            modelBuilder.Entity("HvacConnect.Core.Domain.Entities.RefreshToken", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("ReplacedByTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("replaced_by_token_hash");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_refresh_tokens");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_refresh_tokens_token_hash");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_refresh_tokens_user_id");
+
+                    b.ToTable("refresh_tokens", "Staging");
+                });
+
             modelBuilder.Entity("HvacConnect.Core.Domain.Entities.ServiceTicket", b =>
                 {
                     b.Property<int>("Id")
@@ -1235,6 +1284,11 @@ namespace HvacConnect.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("sort_order");
 
+                    b.Property<string>("TaskCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("task_code");
+
                     b.Property<string>("TaskDescription")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1338,6 +1392,18 @@ namespace HvacConnect.Infrastructure.Migrations
                         .HasConstraintName("fk_import_rows_import_jobs_import_job_id");
 
                     b.Navigation("ImportJob");
+                });
+
+            modelBuilder.Entity("HvacConnect.Core.Domain.Entities.RefreshToken", b =>
+                {
+                    b.HasOne("HvacConnect.Core.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_refresh_tokens_users_user_id");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("HvacConnect.Core.Domain.Entities.ServiceTicket", b =>

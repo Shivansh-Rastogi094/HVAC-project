@@ -1,11 +1,46 @@
 /* HVAC Connect API client. Configure window.HVAC_API_URL before this file when hosted separately. */
 (() => {
     const base = (window.HVAC_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
-    const request = async (path, options = {}) => {
+    // Login, signup, refresh and logout are anonymous; a 401 there is a real failure, not an expired access token.
+    const isAuthPath = path => /^\/auth\/(login|signup|refresh|logout)\b/.test(path);
+
+    // Exchange the stored refresh token for a new token pair. Concurrent 401s share one in-flight refresh.
+    let refreshing = null;
+    const doRefresh = async () => {
+        const tokens = window.Auth?.getTokens();
+        if (!tokens?.refreshToken) return false;
+        try {
+            const response = await fetch(`${base}/auth/refresh`, { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ refreshToken: tokens.refreshToken }) });
+            if (!response.ok) {
+                // Another tab may have rotated the shared token pair while this request was in flight.
+                const latest = window.Auth?.getTokens();
+                return Boolean(latest?.refreshToken && latest.refreshToken !== tokens.refreshToken);
+            }
+            window.Auth.applyAuthResult(await response.json());
+            return true;
+        } catch (error) {
+            return false;
+        }
+    };
+    const refreshTokens = () => {
+        if (!refreshing) refreshing = doRefresh().finally(() => { refreshing = null; });
+        return refreshing;
+    };
+
+    const request = async (path, options = {}, retried = false) => {
+        const accessToken = window.Auth?.getTokens()?.accessToken;
         const response = await fetch(`${base}${path}`, {
             ...options,
-            headers: { ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...(options.headers || {}) }
+            headers: { ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+                ...(accessToken && !isAuthPath(path) ? { Authorization: `Bearer ${accessToken}` } : {}),
+                ...(options.headers || {}) }
         });
+        if (response.status === 401 && !isAuthPath(path)) {
+            if (!retried && await refreshTokens()) return request(path, options, true);
+            window.Auth?.handleSessionExpired();
+            throw new Error("Your session has expired. Please sign in again.");
+        }
         if (!response.ok) {
             const body = await response.json().catch(() => ({}));
             const validationMessage = body.errors ? Object.values(body.errors).flat().join(" ") : "";
@@ -19,10 +54,15 @@
         request,
         login: (email, password) => request("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
         signup: payload => request("/auth/signup", { method: "POST", body: JSON.stringify(payload) }),
-        me: id => request(`/auth/me/${id}`),
+        me: () => request("/auth/me"),
+        logout: refreshToken => request("/auth/logout", { method: "POST", keepalive: true, body: JSON.stringify({ refreshToken }) }),
         dashboard: () => request("/dashboard/summary"),
-        vendors: () => request("/vendors"), customers: () => request("/customers"), brandAccounts: () => request("/brand-accounts"),
-        locations: () => request("/locations"), assets: () => request("/assets"),
+        vendors: () => request("/vendors"),
+        // These lists are scoped by the API to what the acting user may see (an end user only gets their own company).
+        customers: actingUserId => request(`/customers?actingUserId=${encodeURIComponent(actingUserId || "")}`),
+        brandAccounts: actingUserId => request(`/brand-accounts?actingUserId=${encodeURIComponent(actingUserId || "")}`),
+        locations: actingUserId => request(`/locations?actingUserId=${encodeURIComponent(actingUserId || "")}`),
+        assets: actingUserId => request(`/assets?actingUserId=${encodeURIComponent(actingUserId || "")}`),
         tickets: filters => {
             const query = new URLSearchParams(Object.entries(filters || {}).filter(([, value]) => value !== null && value !== undefined && value !== ""));
             const serialized = query.toString();

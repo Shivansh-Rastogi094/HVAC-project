@@ -2,10 +2,19 @@ window.Pages = window.Pages || {};
 let assetPageRows = [];
 let assetPagination = null;
 let assetPaginationReady = false;
+let assetPaginationSource = null;
 function getAssetPagination() {
+    if (assetPagination && assetPaginationSource !== Store.assets) {
+        // Store reloaded from the API since the list was built: show the fresh data.
+        assetPaginationSource = Store.assets;
+        assetPaginationReady = false;
+        assetPagination.setData(Store.visibleAssets());
+        assetPaginationReady = true;
+    }
     if (!assetPagination) {
+        assetPaginationSource = Store.assets;
         assetPagination = App.createPagination(
-            Store.assets,
+            Store.visibleAssets(),
             4,
             (paginatedData, pageInfo) => {
                 assetPageRows = paginatedData;
@@ -50,6 +59,7 @@ window.Pages["assets"] = function() {
             <button class="btn primary" onclick="App.openCreateAssetModal()">+ Add Equipment Unit</button>
         </div>
 
+        ${assetPageRows.length === 0 ? `<article class="card"><p style="color:#64748b">No equipment registered yet. Use “+ Add Equipment Unit” to add your first unit.</p></article>` : ""}
         <div class="grid three-col" id="assetsGrid">
             ${assetPageRows.map(a => `
                 <article class="card asset-card" data-card data-category="${a.category}">

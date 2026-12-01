@@ -16,22 +16,22 @@ function escapeLocationHtml(value) {
 let locationPageRows = [];
 let locationPagination = null;
 let locationPaginationReady = false;
+let locationPaginationSource = null;
 
-function getVisibleLocations(user) {
-    if (!user || user.roleKey !== "enduser") return Store.locations;
-
-    const customer = Store.customers.find(c =>
-        c.name === user.workspace ||
-        c.primaryContact === user.name ||
-        c.email.toLowerCase() === (user.email || "").toLowerCase());
-    const customerName = customer ? customer.name : user.workspace;
-    return Store.locations.filter(l =>
-        (customer && l.customerId === customer.id) ||
-        l.customerName === customerName);
+function getVisibleLocations() {
+    return Store.visibleLocations();
 }
 
 function getLocationPagination(locations) {
+    if (locationPagination && locationPaginationSource !== Store.locations) {
+        // Store reloaded from the API since the list was built: show the fresh data.
+        locationPaginationSource = Store.locations;
+        locationPaginationReady = false;
+        locationPagination.setData(locations);
+        locationPaginationReady = true;
+    }
     if (!locationPagination) {
+        locationPaginationSource = Store.locations;
         locationPagination = App.createPagination(
             locations,
             6,
@@ -83,9 +83,7 @@ window.Pages["locations"] = function() {
                 ${isEndUser ? "" : `
                 <select class="filter-input" data-card data-column="vendor" onchange="App.globalSearch()">
                     <option value="">All Vendors</option>
-                    <option value="Pacific Climate">Pacific Climate Services</option>
-                    <option value="Northwest Cooling">Northwest Cooling Group</option>
-                    <option value="Desert Air">Desert Air Systems</option>
+                    ${[...new Set(Store.locations.map(l => l.vendorName).filter(Boolean))].sort().map(name => `<option value="${escapeLocationHtml(name)}">${escapeLocationHtml(name)}</option>`).join("")}
                 </select>
                 <button class="btn primary" onclick="openCreateLocationModal()">+ Add Location</button>
                 `}

@@ -95,11 +95,17 @@ window.App = (function () {
   function openCreateAssetModal() {
 
     const modal = document.getElementById('modalContainer');
-    const siteOptions = Store.locations.map(site => {
-      const id = String(site.id).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      const name = String(site.name).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      return `<option value="${id}">${id} · ${name}</option>`;
-    }).join("");
+    // End users only see the locations registered to their own company.
+    const sites = Store.visibleLocations();
+    const escAttr = value => String(value ?? "").replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const siteOptions = sites.map(site =>
+      `<option value="${escAttr(site.id)}">${escAttr(site.name)} · ${escAttr(site.city)} (${escAttr(site.id)})</option>`
+    ).join("");
+    const isEndUser = Auth.getCurrentUser()?.roleKey === "enduser";
+    if (sites.length === 0) {
+      showToast(isEndUser ? "Add a location first, then register equipment at it." : "No locations exist yet. Add a location first.", "error");
+      return;
+    }
 
     modal.innerHTML = `
       <div class="modal-overlay">
@@ -169,18 +175,19 @@ window.App = (function () {
               </div>
 
               <div class="form-group">
-                <label>Site ID *</label>
+                <label>${isEndUser ? "Your Location *" : "Location *"}</label>
                 <select id="siteId">
-                  <option value="">Select Site</option>
+                  <option value="">Select Location</option>
                   ${siteOptions}
                 </select>
               </div>
 
               <div class="form-group">
-                <label>Location Name *</label>
+                <label>Location Name</label>
                 <input type="text"
                        id="locationName"
-                       placeholder="Apex - San Jose HQ">
+                       readonly
+                       placeholder="Filled from the selected location">
               </div>
 
               <div class="form-group">
@@ -251,6 +258,11 @@ window.App = (function () {
 
     category.addEventListener('change', function () {
         categoryCode.value = mapping[this.value] || "";
+    });
+
+    document.getElementById('siteId').addEventListener('change', function () {
+        const site = sites.find(s => s.id === this.value);
+        document.getElementById('locationName').value = site ? site.name : "";
     });
 }
 
@@ -384,10 +396,6 @@ async function saveAsset() {
     '.modal-footer .btn.primary'
 );
 
-if (saveBtn) {
-    saveBtn.disabled = true;
-}
-
     const asset = {
         id: document.getElementById('assetId').value.trim(),
         category: document.getElementById('assetCategory').value.trim(),
@@ -434,12 +442,7 @@ if (!asset.serial) {
 }
 
 if (!asset.siteId) {
-    App.showToast('Site ID is required', 'error');
-    return;
-}
-
-if (!asset.locationName) {
-    App.showToast('Location Name is required', 'error');
+    App.showToast('Please select a location', 'error');
     return;
 }
 
@@ -477,10 +480,8 @@ if (!categoryCodePattern.test(asset.categoryCode)) {
     return;
 }
 
-const sitePattern = /^LOC-\d{3,10}$/;
-
-if (!sitePattern.test(asset.siteId)) {
-    App.showToast('Site ID should be like LOC-00812', 'error');
+if (!Store.visibleLocations().some(site => site.id === asset.siteId)) {
+    App.showToast('Select one of your locations', 'error');
     return;
 }
 
@@ -501,8 +502,7 @@ if (warrantyDate <= installDate) {
     return;
 }
 
-    console.log('Equipment Payload:', asset);
-
+    if (saveBtn) saveBtn.disabled = true;
     try {
       await Store.createAsset(asset);
     } catch (error) {
@@ -513,7 +513,8 @@ if (warrantyDate <= installDate) {
 
     App.showToast('Equipment added successfully', 'success');
     App.closeModal();
-    if (!refreshPagination("assets", Store.assets)) Router.loadCurrentPage();
+    // The asset list picks up the reloaded Store (newest first) on render.
+    Router.loadCurrentPage();
 
 }
 
@@ -984,12 +985,18 @@ async function saveResolution(ticketId) {
   remarksElement.style.border = '1px solid #cbd5e1';
 
 
-  const ticket = await Store.updateTicketStatus(
-      ticketId,
-      'Resolved',
-      'Technician submitted resolution notes.',
-      remarks
-  );
+  let ticket;
+  try {
+      ticket = await Store.updateTicketStatus(
+          ticketId,
+          'Resolved',
+          'Technician submitted resolution notes.',
+          remarks
+      );
+  } catch (error) {
+      showToast(error.message || 'Could not resolve ticket.', 'error');
+      return;
+  }
 
   if (!ticket) {
       showToast('Ticket could not be found.', 'error');
@@ -1006,152 +1013,11 @@ async function saveResolution(ticketId) {
 
 
   function openTicketDetail(ticketId) {
-
-
-    const existingModal = document.getElementById('ticketDetailModal');
-    if (existingModal) {
-        existingModal.remove();
-    }
-
-
-    const modal = document.createElement('div');
-    modal.id = 'ticketDetailModal';
-
-
-    modal.innerHTML = `
-        <div class="modal-overlay"
-             style="position:fixed;top:0;left:0;width:100%;height:100%;
-                    background:rgba(0,0,0,0.5);display:flex;
-                    justify-content:center;align-items:center;z-index:9999;">
-
-
-            <div class="modal large"
-                 style="width:600px;max-width:95vw;background:#fff;border-radius:12px;">
-
-
-                <div class="modal-header"
-                     style="display:flex;justify-content:space-between;
-                            align-items:center;padding:24px 30px;
-                            border-bottom:1px solid #e2e8f0;">
-
-
-                    <h2 style="margin:0;font-size:32px;font-weight:700;">
-                        Ticket Details & Comments
-                    </h2>
-
-
-                    <button
-                        style="background:none;border:none;
-                               font-size:24px;cursor:pointer;"
-                        onclick="document.getElementById('ticketDetailModal').remove()">
-                        ✕
-                    </button>
-
-
-                </div>
-
-
-                <div class="modal-body"
-                     style="padding:30px;max-height:70vh;overflow-y:auto;">
-
-
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
-
-
-                        <div>
-                            <strong>Ticket ID</strong>
-                            <div>${ticketId}</div>
-                        </div>
-
-
-                        <div>
-                            <strong>Status</strong>
-                            <div>In Progress</div>
-                        </div>
-
-
-                        <div>
-                            <strong>Priority</strong>
-                            <div>High</div>
-                        </div>
-
-
-                        <div>
-                            <strong>SLA Status</strong>
-                            <div>Breached</div>
-                        </div>
-
-
-                        <div>
-                            <strong>Assigned Technician</strong>
-                            <div>John Smith</div>
-                        </div>
-
-
-                        <div>
-                            <strong>Equipment</strong>
-                            <div>Carrier 39HQ (AHU-00182)</div>
-                        </div>
-
-
-                    </div>
-
-
-                    <div style="margin-top:24px;">
-                        <strong>Reported Issue</strong>
-                        <div style="margin-top:8px;padding:12px;
-                                    background:#f8fafc;border-radius:8px;">
-                            Cooling performance failure on main AHU.
-                        </div>
-                    </div>
-
-
-                    <div style="margin-top:24px;">
-                        <strong>Technician Remarks</strong>
-                        <div style="margin-top:8px;padding:12px;
-                                    background:#eff6ff;
-                                    border-left:4px solid #2563eb;
-                                    border-radius:8px;">
-                            Fan belt inspected. Air flow reduced due to worn-out belt.
-                            Replacement recommended.
-                        </div>
-                    </div>
-
-
-                    <div style="margin-top:24px;">
-                        <strong>Resolution Remarks</strong>
-                        <div style="margin-top:8px;padding:12px;
-                                    background:#ecfdf5;
-                                    border-left:4px solid #10b981;
-                                    border-radius:8px;">
-                            Awaiting resolution submission.
-                        </div>
-                    </div>
-
-
-                    <div style="margin-top:24px;">
-                        <strong>Comments</strong>
-                        <div style="margin-top:8px;padding:12px;
-                                    background:#f8fafc;border-radius:8px;">
-                            • Ticket created by Facilities Manager<br>
-                            • Technician assigned<br>
-                            • Site inspection completed
-                        </div>
-                    </div>
-
-
-                </div>
-
-
-          
-            </div>
-        </div>
-    `;
-
-
-    document.body.appendChild(modal);
-}
-
+    // Shows the real ticket (from the API-backed Store) on the ticket-detail page.
+    Store.selectedTicketId = ticketId;
+    if (location.hash.replace(/^#/, '') === 'ticket-detail') Router.loadCurrentPage();
+    else navigate('ticket-detail');
+  }
     function globalSearch() {
     const searchInput = document.querySelector("[data-filter]");
     const search = searchInput ? searchInput.value : "";
@@ -1358,123 +1224,134 @@ async function saveResolution(ticketId) {
 
 
 // /Open create ticke model/
-  function openCreateTicketModal() {
+  /* ---------- Raise a service ticket (end users and staff, not technicians) ---------- */
+  const TICKET_PRIORITIES = [
+    { value: "Critical", hint: "Respond within 2h · fix within 4h — safety risk, product loss, site down" },
+    { value: "High", hint: "Respond within 4h · fix within 8h — unit failed, no backup" },
+    { value: "Medium", hint: "Respond within 8h · fix within 24h — reduced performance" },
+    { value: "Low", hint: "Respond within 24h · fix within 48h — minor issue or routine check" }
+  ];
+  const escTicket = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-
+  function openCreateTicketModal(preselectedAssetId) {
     const modal = document.getElementById("modalContainer");
+    if (!modal) return;
+    const user = Auth.getCurrentUser();
+    if (user?.roleKey === "technician") { showToast("Technicians cannot raise tickets.", "error"); return; }
 
-
-    modal.innerHTML = `
-        <div class="modal-overlay">
-            <div class="modal large">
-
-
-                <div class="modal-header">
-                    <h2>Create Service Request</h2>
-
-
-                    <button class="close-btn"
-                        onclick="App.closeModal()">
-                        ✕
-                    </button>
-                </div>
-
-
-                <div class="modal-body">
-
-
-                    <div class="form-group">
-                        <label>Equipment</label>
-
-
-                        <select id="ticketAsset">
-                            ${Store.assets.map(asset => `
-                                <option value="${asset.id}">
-                                    ${asset.id} - ${asset.category}
-                                </option>
-                            `).join("")}
-                        </select>
-                    </div>
-
-
-                    <div class="form-group">
-                        <label>Priority</label>
-
-
-                        <select id="ticketPriority">
-                            <option>Low</option>
-                            <option>Medium</option>
-                            <option>High</option>
-                            <option>Critical</option>
-                        </select>
-                    </div>
-
-
-                    <div class="form-group">
-                        <label>Issue Title</label>
-                        <input id="ticketTitle" type="text">
-                    </div>
-
-
-                    <div class="form-group">
-                        <label>Description</label>
-                        <textarea id="ticketDescription"></textarea>
-                    </div>
-
-
-                </div>
-
-
-                <div class="modal-footer">
-
-
-                    <button class="btn"
-                        onclick="App.closeModal()">
-                        Cancel
-                    </button>
-
-
-                    <button class="btn primary"
-                        onclick="App.saveTicket()">
-                        Create Ticket
-                    </button>
-
-
-                </div>
-
-
-            </div>
-        </div>
-    `;
-
-
-    modal.style.display = "flex";
-  }
-
-
-
-
-  /*save ticket asset*/
-  async function saveTicket() {
-
-
-    const assetId = document.getElementById("ticketAsset").value;
-    const asset = Store.assets.find(a => a.id === assetId);
-
-
-    if (!asset) { App.showToast("Select a registered asset.", "error"); return; }
-    try {
-      await Store.createTicket({ assetId, title: document.getElementById("ticketTitle").value.trim(),
-        priority: document.getElementById("ticketPriority").value, description: document.getElementById("ticketDescription").value.trim() });
-    } catch (error) {
-      App.showToast(error.message || "Could not create ticket.", "error");
+    const assets = Store.visibleAssets().filter(a => a.status === "Active");
+    const siteIds = new Set(assets.map(a => a.siteId));
+    const sites = Store.visibleLocations().filter(s => siteIds.has(s.id));
+    if (assets.length === 0) {
+      showToast(user?.roleKey === "enduser"
+        ? "Register active equipment at one of your locations before raising a ticket."
+        : "No active equipment is registered yet.", "error");
       return;
     }
+    const preselected = assets.find(a => a.id === preselectedAssetId);
+    const startSite = preselected?.siteId || (sites.length === 1 ? sites[0].id : "");
 
-closeModal();
-if (!refreshPagination("tickets", Store.tickets)) Router.loadCurrentPage();
+    modal.innerHTML = `
+      <div class="modal-overlay">
+        <div class="modal large">
+          <div class="modal-header">
+            <h2>Raise a Service Ticket</h2>
+            <button class="close-btn" onclick="App.closeModal()">✕</button>
+          </div>
+          <div class="modal-body">
+            <p style="font-size:13px;color:#64748b;margin-bottom:14px">Tell us which unit has a problem. A service coordinator will pick it up and send a technician.</p>
+            <div class="form-grid">
+              <div class="form-group">
+                <label for="ticketSite">Location *</label>
+                <select id="ticketSite">
+                  <option value="">Select location</option>
+                  ${sites.map(s => `<option value="${escTicket(s.id)}" ${s.id === startSite ? "selected" : ""}>${escTicket(s.name)} · ${escTicket(s.city)}</option>`).join("")}
+                </select>
+                <small class="field-error" id="ticketSiteError" style="color:#ef4444;display:none"></small>
+              </div>
+              <div class="form-group">
+                <label for="ticketAsset">Equipment *</label>
+                <select id="ticketAsset"></select>
+                <small class="field-error" id="ticketAssetError" style="color:#ef4444;display:none"></small>
+              </div>
+              <div class="form-group">
+                <label for="ticketPriority">Priority *</label>
+                <select id="ticketPriority">
+                  ${TICKET_PRIORITIES.map(p => `<option value="${p.value}" ${p.value === "Medium" ? "selected" : ""}>${p.value}</option>`).join("")}
+                </select>
+                <small id="ticketPriorityHint" style="color:#64748b"></small>
+              </div>
+              <div class="form-group">
+                <label for="ticketTitle">Issue Title *</label>
+                <input id="ticketTitle" type="text" maxlength="200" placeholder="e.g. Walk-in cooler not holding temperature">
+                <small class="field-error" id="ticketTitleError" style="color:#ef4444;display:none"></small>
+              </div>
+            </div>
+            <div class="form-group" style="margin-top:12px">
+              <label for="ticketDescription">What is happening? *</label>
+              <textarea id="ticketDescription" rows="4" maxlength="2000" placeholder="Symptoms, alarms or error codes, when it started, anything you already tried"></textarea>
+              <small style="color:#64748b"><span id="ticketDescriptionCount">0</span>/2000</small>
+              <small class="field-error" id="ticketDescriptionError" style="color:#ef4444;display:none"></small>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn" onclick="App.closeModal()">Cancel</button>
+            <button class="btn primary" id="ticketSubmitBtn" onclick="App.saveTicket()">Submit Ticket</button>
+          </div>
+        </div>
+      </div>`;
+    modal.style.display = "flex";
+
+    const siteSelect = document.getElementById("ticketSite");
+    const assetSelect = document.getElementById("ticketAsset");
+    const fillAssets = () => {
+      const list = assets.filter(a => a.siteId === siteSelect.value);
+      assetSelect.innerHTML = siteSelect.value
+        ? `<option value="">Select equipment</option>` + list.map(a =>
+            `<option value="${escTicket(a.id)}" ${a.id === preselected?.id ? "selected" : ""}>${escTicket(a.id)} · ${escTicket(a.category)} · ${escTicket(a.manufacturer)} ${escTicket(a.model)}</option>`).join("")
+        : `<option value="">Select a location first</option>`;
+      assetSelect.disabled = !siteSelect.value;
+    };
+    const priority = document.getElementById("ticketPriority");
+    const showHint = () => { document.getElementById("ticketPriorityHint").textContent = TICKET_PRIORITIES.find(p => p.value === priority.value)?.hint || ""; };
+    const description = document.getElementById("ticketDescription");
+    siteSelect.addEventListener("change", fillAssets);
+    priority.addEventListener("change", showHint);
+    description.addEventListener("input", () => { document.getElementById("ticketDescriptionCount").textContent = description.value.length; });
+    fillAssets();
+    showHint();
   }
-  
+
+  async function saveTicket() {
+    const value = id => (document.getElementById(id)?.value || "").trim();
+    const setError = (id, message) => {
+      const el = document.getElementById(id + "Error");
+      if (el) { el.textContent = message || ""; el.style.display = message ? "block" : "none"; }
+      return !message;
+    };
+    const title = value("ticketTitle"), description = value("ticketDescription");
+    const valid = [
+      setError("ticketSite", value("ticketSite") ? "" : "Select the location."),
+      setError("ticketAsset", value("ticketAsset") ? "" : "Select the equipment that needs service."),
+      setError("ticketTitle", title.length >= 3 ? "" : "Enter a short title (at least 3 characters)."),
+      setError("ticketDescription", description.length >= 5 ? "" : "Describe the problem (at least 5 characters).")
+    ].every(Boolean);
+    if (!valid) return;
+
+    const button = document.getElementById("ticketSubmitBtn");
+    if (button) { button.disabled = true; button.textContent = "Submitting…"; }
+    let created;
+    try {
+      created = await Store.createTicket({ assetId: value("ticketAsset"), title, description, priority: value("ticketPriority") });
+    } catch (error) {
+      showToast(error.message || "Could not create ticket.", "error");
+      if (button) { button.disabled = false; button.textContent = "Submit Ticket"; }
+      return;
+    }
+    closeModal();
+    showToast(`Ticket ${created.ticketNumber} raised. A coordinator will assign a technician.`, "success");
+    openTicketDetail(created.ticketNumber);
+  }
   /** Init */
   async function init() {
     const user = await Auth.refreshSession();

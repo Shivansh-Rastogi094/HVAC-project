@@ -15,7 +15,9 @@ The API listens on `http://localhost:5000` by default and applies database migra
 | GET | `/api/health` | Liveness |
 | POST | `/api/auth/login` | Verifies stored password hash; locks after 5 failed attempts for 15 minutes |
 | POST | `/api/auth/signup` | Requires firstName, lastName, email, strong password, companyName, billingAddress; creates a normalized customer and End User in a transaction |
-| GET | `/api/auth/me/{id}` | Load public user profile |
+| POST | `/api/auth/refresh` | Body `{ refreshToken }`. Rotates the refresh token and returns a new token pair; replaying a rotated token revokes all of the user's sessions |
+| POST | `/api/auth/logout` | Body `{ refreshToken }`. Revokes that refresh token |
+| GET | `/api/auth/me` | Profile of the user in the access token |
 | GET, POST | `/api/vendors` | Vendor list and create. Create requires actingUserId, contact details, and initial Vendor Admin credentials; generates code and initial checklist |
 | GET | `/api/vendors/{id}` | Vendor details and checklist |
 | POST | `/api/vendors/{id}/admins` | Super Admin creates a Vendor Admin for an active vendor |
@@ -55,4 +57,25 @@ The API listens on `http://localhost:5000` by default and applies database migra
 
 Enums are accepted as their C# enum names (for example `"High"`, `"InProgress"`, and `"Chiller"`). Create and update endpoints return the persisted entity or DTO; invalid relationships and duplicate keys are reported by ASP.NET's standard error response.
 
-Acting user IDs are accepted in request bodies/query strings because this API does not yet issue access tokens. These IDs support console-compatible scope checks but are not trustworthy identity proof. Add token/session authentication and derive the actor from authenticated claims before exposing the API beyond a trusted development environment.
+## Authentication
+
+Login and signup return `{ user, accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt }`. Send `Authorization: Bearer <accessToken>` on every other request; only `/api/health`, login, signup, refresh and logout are anonymous. Access tokens are HS256 JWTs valid for 15 minutes and carry `sub`, `email`, `role`, `vendor_id` and `customer_id` claims. Refresh tokens are opaque, valid for 7 days, stored only as SHA-256 hashes, and rotated on every use.
+
+Configure the signing key with the `Jwt__SigningKey` environment variable (at least 32 bytes). Without it the API generates an ephemeral key at startup, so access tokens stop validating after a restart and clients fall back to the refresh endpoint.
+
+Acting user fields (`actingUserId`, `ActingUserId`, `CoordinatorId`, `AuthorUserId`, `UserId`, `CompletedByUserId`, `RaisedByUserId`, form `uploadedByUserId`) are still accepted for compatibility, but they must equal the token's `sub`, otherwise the request is rejected with 403. Omitted `ActingUserId`, `AuthorUserId` and `CoordinatorId` body fields are filled in from the token.
+
+### Role-based access
+
+Role policies come from the token's `role` claim (`RolePolicies.cs`). Endpoints not listed here check the actor's role and scope inline (tickets, customers, locations, assets, technicians, coordinators, onboarding mutations, vendor creation).
+
+| Endpoint | Allowed roles |
+|---|---|
+| `GET /api/vendors` | All roles; contact name/email/phone only for Super Admin, Vendor Admin, Service Coordinator |
+| `GET /api/vendors/{id}` | Super Admin; Vendor Admin and Service Coordinator for their own vendor |
+| `PATCH /api/vendors/{id}`, `POST /api/customers`, `GET /api/audit`, `GET /api/dashboard/summary` | Super Admin |
+| `GET/POST /api/imports`, `PATCH /api/imports/{id}`, `POST /api/imports/{id}/commit` | Super Admin; Vendor Admin for their own vendor's jobs |
+| `GET /api/duplicates`, `POST /api/duplicates/{id}/decision` | Super Admin; Vendor Admin for their own vendor's candidates |
+| `GET /api/onboarding` | Super Admin; Vendor Admin for their own vendor's checklist |
+
+Role and vendor claims are fixed when the access token is issued, so a role or vendor change takes effect within 15 minutes (on the next refresh).

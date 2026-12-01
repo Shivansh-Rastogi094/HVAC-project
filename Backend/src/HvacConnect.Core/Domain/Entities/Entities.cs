@@ -373,3 +373,20 @@ public class VendorMappingTemplate
     public DateTime? UpdatedAt { get; set; }
 }
 
+
+/// <summary>
+/// Server-side record of an issued refresh token. Only the SHA-256 hash of the token is stored;
+/// each refresh revokes the presented token and issues a replacement (rotation).
+/// </summary>
+public class RefreshToken
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
+
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? RevokedAt { get; set; }
+    public string? ReplacedByTokenHash { get; set; }
+}

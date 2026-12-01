@@ -61,9 +61,7 @@ window.Pages["technicians"] = function() {
                 <input class="filter-input" placeholder="Search technician name, ID, vendor or specialization..." data-filter onkeyup="App.globalSearch()">
                 <select class="filter-input" data-column="2" onchange="App.globalSearch()">
                     <option value="">All Vendors</option>
-                    <option value="Pacific Climate Services">Pacific Climate Services</option>
-                    <option value="Northwest Cooling Group">Northwest Cooling Group</option>
-                    <option value="Desert Air Systems">Desert Air Systems</option>
+                    ${[...new Set(Store.technicians.map(t => t.vendorName).filter(Boolean))].sort().map(name => `<option value="${name}">${name}</option>`).join("")}
                 </select>
                 <button class="btn primary" onclick="openCreateTechnicianModal()">+ Add Technician / Worker</button>
                 <button class="btn" onclick="openCreateCoordinatorModal()">+ Add Service Coordinator</button>
@@ -119,121 +117,55 @@ window.Pages["technicians"] = function() {
 
   // Technician Detail Modal
 
-function openTechnicianDetail(technicianId) {
-
-    const tech = Store.technicians.find(
-        t => t.id === technicianId
-    );
-
+async function openTechnicianDetail(technicianId) {
+    const tech = Store.technicians.find(t => t.id === technicianId);
     const modal = document.getElementById("modalContainer");
-
     if (!modal || !tech) return;
+    const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-    modal.innerHTML = `
+    const render = body => {
+        modal.innerHTML = `
         <div class="modal-overlay">
-
             <div class="modal">
-
                 <div class="modal-header">
-                    <h2>${tech.name}</h2>
-
-                    <button
-                        class="close-btn"
-                        onclick="closeModal()">
-                        ✕
-                    </button>
+                    <h2>${esc(tech.name)}</h2>
+                    <button class="close-btn" onclick="closeModal()">✕</button>
                 </div>
-
-                <div class="modal-body">
-
-                    <div class="form-grid">
-
-                        <div class="form-group">
-                            <label>Employee ID</label>
-                            <p>${tech.id}</p>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Vendor</label>
-                            <p>${tech.vendorName}</p>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Specialization</label>
-                            <p>${tech.specialization}</p>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Phone Number</label>
-                            <p>${tech.phone}</p>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Active Jobs</label>
-                            <p>${tech.activeTickets}</p>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Status</label>
-                            <p>${tech.status}</p>
-                        </div>
-
-                    </div>
-
-                    <hr style="margin:20px 0">
-
-                    <h3>Today's Schedule</h3>
-
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th>Time</th>
-                                <th>Customer</th>
-                                <th>Location</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-                            <tr>
-                                <td>09:00 AM</td>
-                                <td>Global Foods</td>
-                                <td>Seattle</td>
-                                <td>Completed</td>
-                            </tr>
-
-                            <tr>
-                                <td>11:30 AM</td>
-                                <td>SuperMart</td>
-                                <td>Bellevue</td>
-                                <td>In Progress</td>
-                            </tr>
-
-                            <tr>
-                                <td>03:00 PM</td>
-                                <td>Central Mall</td>
-                                <td>Tacoma</td>
-                                <td>Scheduled</td>
-                            </tr>
-                        </tbody>
-                    </table>
-
-                </div>
-
-                <div class="modal-footer">
-                    <button
-                        class="btn"
-                        onclick="closeModal()">
-                        Close
-                    </button>
-                </div>
-
+                <div class="modal-body">${body}</div>
+                <div class="modal-footer"><button class="btn" onclick="closeModal()">Close</button></div>
             </div>
+        </div>`;
+        modal.style.display = "flex";
+    };
 
-        </div>
-    `;
-
-    modal.style.display = "flex";
+    render(`<p style="color:#64748b">Loading schedule…</p>`);
+    try {
+        const data = await HvacApi.technicianSchedule(tech.dbId, Auth.getCurrentUser()?.id);
+        const t = data.technician;
+        const rows = data.jobs.map(j => `
+            <tr>
+                <td><a href="#" onclick="closeModal(); App.openTicketDetail('${esc(j.ticketNumber)}'); return false;"><b>${esc(j.ticketNumber)}</b></a></td>
+                <td>${esc(j.title)}<br><small style="color:#64748b">${esc(j.customerName)} · ${esc(j.locationName)} · ${esc(j.assetTag)}</small></td>
+                <td>${UI.badge(j.priority)}</td>
+                <td>${UI.badge(({ InProgress: "In Progress" })[j.status] || j.status)}</td>
+                <td>${UI.badge(({ WithinSLA: "Within SLA", AtRisk: "At Risk" })[j.slaState] || j.slaState)}<br><small>${j.targetResolutionAt ? esc(new Date(j.targetResolutionAt).toLocaleString()) : "No SLA"}</small></td>
+            </tr>`).join("");
+        render(`
+            <div class="form-grid">
+                <div class="form-group"><label>Employee ID</label><p>${esc(t.employeeCode || "N/A")}</p></div>
+                <div class="form-group"><label>Vendor</label><p>${esc(t.vendorName || "Independent")}</p></div>
+                <div class="form-group"><label>Specialization</label><p>${esc(t.specialisation || "General")}</p></div>
+                <div class="form-group"><label>Phone Number</label><p>${esc(t.phoneNumber || "N/A")}</p></div>
+                <div class="form-group"><label>Open Jobs</label><p>${data.activeJobs}</p></div>
+                <div class="form-group"><label>Availability</label><p>${esc(t.availability)}</p></div>
+            </div>
+            <hr style="margin:20px 0">
+            <h3>Open Jobs (ordered by resolution deadline)</h3>
+            ${data.jobs.length ? `<table class="data-table"><thead><tr><th>Ticket</th><th>Job</th><th>Priority</th><th>Status</th><th>SLA / Due</th></tr></thead><tbody>${rows}</tbody></table>`
+                : `<p style="color:#64748b">No open jobs assigned to this technician.</p>`}`);
+    } catch (error) {
+        render(`<p style="color:#ef4444">${esc(error.message || "Could not load schedule.")}</p>`);
+    }
 }
 
 /* ==================================================

@@ -53,6 +53,24 @@ window.Pages["dashboard"] = function() {
             `<span class="badge ${outcomeClass}">${log.outcome}</span>`
         ];
     });
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const missingSerials = Store.assets.filter(a => !a.serial).length;
+    const pendingDuplicates = Store.duplicateCandidates.filter(d => d.status === "Pending Review").length;
+    const unclaimed = Store.tickets.filter(t => t.status !== "Closed" && !t.ownerCoordinatorId).length;
+    const breaches = Store.tickets.filter(t => t.slaState === "Breached" && !["Resolved", "Closed"].includes(t.status)).length;
+    const qualitySummary = [
+        ["Missing Serial Numbers", `${plural(missingSerials, "asset")} without a serial number`, missingSerials ? "amber" : "green"],
+        ["Duplicate Candidates", `${pendingDuplicates} awaiting review`, pendingDuplicates ? "blue" : "green"],
+        ["Unclaimed Tickets", `${plural(unclaimed, "open ticket")} with no coordinator`, unclaimed ? "amber" : "green"],
+        ["Active SLA Breaches", `${plural(breaches, "open ticket")} past the resolution deadline`, breaches ? "red" : "green"]
+    ];
+
+    const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const phaseGroups = [
+        ["Phase 1 — Coexist & Import", Store.vendors.filter(v => !v.phase1Approved && !v.fullyUnified), "Active Coexistence"],
+        ["Phase 2 — Cutover Planning", Store.vendors.filter(v => v.phase1Approved && !v.fullyUnified), "In Progress"],
+        ["Fully Unified", Store.vendors.filter(v => v.fullyUnified), "Completed"]
+    ];
 
     return `
         <div class="dashboard-heading">
@@ -98,5 +116,51 @@ window.Pages["dashboard"] = function() {
             </div>
             ${UI.table(["Activity", "Performed by", "Time", "Result"], recentActivity)}
         </article>
+
+        <div class="grid two-col dashboard-panels" style="margin-top: 20px;">
+            <article class="card">
+                <div class="card-title">
+                    <div>
+                        <h3>Data quality & operations</h3>
+                        <p>Items requiring platform-wide review.</p>
+                    </div>
+                    <a href="#" onclick="App.navigate('duplicates'); return false;">Review queue</a>
+                </div>
+                <div class="list">
+                    ${qualitySummary.map(q => `
+                        <div class="list-row">
+                            <div>
+                                <b>${q[0]}</b>
+                                <small>${q[1]}</small>
+                            </div>
+                            ${UI.badge(q[2] === "red" ? "Critical" : q[2] === "amber" ? "Attention" : q[2] === "blue" ? "Pending" : "Clear")}
+                        </div>
+                    `).join("")}
+                </div>
+            </article>
+
+            <article class="card">
+                <div class="card-title">
+                    <div>
+                        <h3>Vendor unification phases</h3>
+                        <p>Current coexistence and migration progress by vendor.</p>
+                    </div>
+                    <a href="#vendors">All vendors</a>
+                </div>
+                <div class="callout info" style="margin-bottom: 12px;">
+                    <strong>Phase 1 Strategy Active:</strong> Vendors continue daily work in local systems while customer and asset records are unified in the platform.
+                </div>
+                <div class="list">
+                    ${phaseGroups.map(([title, phaseVendors, badge]) => `
+                        <div class="list-row">
+                            <div>
+                                <b>${title} (${phaseVendors.length})</b>
+                                <small>${phaseVendors.length ? phaseVendors.map(v => `${esc(v.name)} (${esc(v.progress)} ready)`).join(", ") : "No vendors in this phase"}</small>
+                            </div>
+                            ${UI.badge(badge)}
+                        </div>`).join("")}
+                </div>
+            </article>
+        </div>
     `;
 };
