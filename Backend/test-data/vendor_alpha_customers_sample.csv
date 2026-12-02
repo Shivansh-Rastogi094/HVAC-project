@@ -1,0 +1,11 @@
+Customer Name,Account Number,Customer Type,Contact Name,Primary Email,Contact Phone,Billing Address
+E2E Northwind HVAC Customer 2026,E2E-A-100,Commercial,Alex Test,ops@northwind-e2e.example,415-555-0101,100 Test Import Way
+E2E Separate Candidate 2026,E2E-A-100,Commercial,Sam Test,sam@separate-e2e.example,415-555-0102,200 Test Import Way
+E2E BlueSky Mechanical 2026,E2E-A-101,Commercial,Jordan Lee,jordan@bluesky-e2e.example,415-555-0103,300 Sample Avenue
+E2E Summit Climate Services 2026,E2E-A-102,Commercial,Taylor Morgan,taylor@summit-e2e.example,415-555-0104,400 Sample Avenue
+E2E GreenAir Solutions 2026,E2E-A-103,Commercial,Casey Patel,casey@greenair-e2e.example,415-555-0105,500 Sample Boulevard
+E2E Metro Heating and Cooling 2026,E2E-A-104,Commercial,Riley Shah,riley@metro-e2e.example,415-555-0106,600 Sample Boulevard
+E2E Oakridge Property Group 2026,E2E-A-105,Commercial,Jamie Wilson,jamie@oakridge-e2e.example,415-555-0107,700 Test Park Road
+E2E Pacific Comfort Systems 2026,E2E-A-106,Commercial,Avery Chen,avery@pacific-e2e.example,415-555-0108,800 Test Park Road
+E2E ValleyView Facilities 2026,E2E-A-107,Commercial,Morgan Davis,morgan@valleyview-e2e.example,415-555-0109,900 Demo Street
+E2E CedarPeak HVAC Services 2026,E2E-A-108,Commercial,Drew Kumar,drew@cedarpeak-e2e.example,415-555-0110,1000 Demo Street

@@ -1,0 +1,11 @@
+Customer Name,Account Number,Customer Type,Contact Name,Primary Email,Contact Phone,Billing Address
+E2E Northwind HVAC Customer 2026,E2E-A-100,Commercial,Alex Test,ops@northwind-e2e.example,415-555-0101,100 Test Import Way
+E2E Separate Candidate 2026,E2E-A-100,Commercial,Sam Test,sam@separate-e2e.example,415-555-0102,200 Test Import Way
+E2E Horizon Airworks 2026,E2E-B-201,Commercial,Robin Carter,robin@horizon-airworks.example,415-555-0201,21 Harbor Point Road
+E2E CopperLeaf Climate 2026,E2E-B-202,Commercial,Devon Brooks,devon@copperleaf-climate.example,415-555-0202,84 Willow Creek Drive
+E2E EmberStone Facilities 2026,E2E-B-203,Commercial,Quinn Foster,quinn@emberstone-facilities.example,415-555-0203,16 Orchard Lane
+E2E Silverline Mechanical 2026,E2E-B-204,Commercial,Skyler Reed,skyler@silverline-mechanical.example,415-555-0204,52 Ridgeview Avenue
+E2E BlueOak Property Services 2026,E2E-B-205,Commercial,Cameron Ellis,cameron@blueoak-property.example,415-555-0205,73 Meadow Park Way
+E2E ClearFlow Building Systems 2026,E2E-B-206,Commercial,Harper Nguyen,harper@clearflow-buildings.example,415-555-0206,109 Lakefront Street
+E2E RedTail Energy Services 2026,E2E-B-207,Commercial,Logan Rivera,logan@redtail-energy.example,415-555-0207,38 Summit Trail
+E2E Westbridge Cooling Group 2026,E2E-B-208,Commercial,Emerson Clark,emerson@westbridge-cooling.example,415-555-0208,245 Market View Road
