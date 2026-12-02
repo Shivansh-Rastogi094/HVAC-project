@@ -1,0 +1,12 @@
+Customer Name,Site Name,Manufacturer,Asset Tag,Category,Model Number,Serial Number,Refrigerant Type,Install Date,Warranty End Date
+Meridian Business Park,Meridian Tower A,Carrier,DEMO-RTU-001,Rooftop Unit,50TCQD12,CAR-DEMO-0001,R-410A,2023-03-10,2028-03-10
+Meridian Business Park,Meridian Tower A,Trane,DEMO-CH-002,Chiller,CGAM070,TRN-DEMO-0002,R-134a,2022-07-18,2027-07-18
+Meridian Business Park,Meridian Tower B,York,DEMO-RTU-003,Rooftop Unit,ZF150N12,YRK-DEMO-0003,R-410A,2023-11-02,2028-11-02
+Lonestar Grocery Co-op,Lonestar Market 12,Hillphoenix,DEMO-RR-004,Refrigeration Rack,ESH4D,HPX-DEMO-0004,R-448A,2024-01-22,2029-01-22
+Lonestar Grocery Co-op,Lonestar Market 12,Kysor,DEMO-WC-005,Walk-In Cooler,KPS-220,KYS-DEMO-0005,R-404A,2021-09-14,2026-09-14
+Highland Medical Campus,Highland Outpatient Center,Daikin,DEMO-CH-006,Chiller,WMC080,DKN-DEMO-0006,R-134a,2022-02-05,2027-02-05
+Highland Medical Campus,Highland Outpatient Center,Cleaver-Brooks,DEMO-BL-007,Boiler,CB200,CLB-DEMO-0007,,2020-10-30,2030-10-30
+Riverside Hospitality Group,Riverside Grand Hotel,Lennox,DEMO-RTU-008,Rooftop Unit,KGA120,LNX-DEMO-0008,R-410A,2023-05-19,2028-05-19
+Riverside Hospitality Group,Riverside Grand Hotel,Weil-McLain,DEMO-BL-009,Boiler,SVB-9,WML-DEMO-0009,,2019-12-01,2029-12-01
+Cascade Industrial Works,Cascade Plant 3,Johnson Controls,DEMO-CH-010,Chiller,YVAA0361,JCI-DEMO-0010,R-134a,2022-08-25,2027-08-25
+Cascade Industrial Works,Cascade Plant 3,Trane,DEMO-RTU-011,Rooftop Unit,TCD120,TRN-DEMO-0011,R-410A,2024-04-16,2029-04-16

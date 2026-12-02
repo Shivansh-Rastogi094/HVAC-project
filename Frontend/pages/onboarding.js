@@ -152,11 +152,13 @@
             : [];
 
         const perType = REQUIRED_IMPORT_TYPES.map(function (type) {
+            // window.Store.importJobs comes from GET /imports, which the backend
+            // returns newest-first (OrderByDescending(CreatedAt)) — so the latest
+            // job for this type is the FIRST match, not the last.
             const latest = jobs
                 .filter(function (job) {
                     return job.entity === type;
-                })
-                .slice(-1)[0] || null;
+                })[0] || null;
 
             return {
                 type: type,
