@@ -7,10 +7,26 @@ window.Pages = window.Pages || {};
 window.Pages["technician-dashboard"] = function() {
     const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const user = Auth.getCurrentUser() || {};
+    const isTechnician = user.roleKey === "technician";
     const techName = user.name || "Technician";
     const techId = user.employeeId || "Not set";
     const spec = user.specialization || "General";
     const vendorName = user.vendorName || "Independent";
+
+    if (isTechnician) {
+        setTimeout(async () => {
+            const select = document.getElementById("myTechnicianAvailability");
+            if (!select) return;
+            try {
+                const profile = await HvacApi.technicianSchedule(user.id, user.id);
+                select.value = profile.technician.availability;
+                select.disabled = profile.technician.availability === "OnJob";
+            } catch (error) {
+                select.disabled = true;
+                App.showToast(error.message || "Could not load your availability.", "error");
+            }
+        }, 0);
+    }
 
     // Tickets assigned to the signed-in technician (the API already scopes the list to them).
     const myTickets = Store.tickets.filter(t => t.technicianDbId === user.id);
@@ -38,6 +54,14 @@ window.Pages["technician-dashboard"] = function() {
                     <h2>${esc(techName)}</h2>
                     <p>${esc(spec)} · ${esc(vendorName)}</p>
                     <small>Employee ID: <b>${esc(techId)}</b></small>
+                    ${isTechnician ? `<div style="margin-top:10px">
+                        <label for="myTechnicianAvailability" style="font-size:12px;font-weight:600">Availability</label>
+                        <select id="myTechnicianAvailability" onchange="App.setTechnicianAvailability(${Number(user.id)}, this.value)">
+                            <option value="Available">Available</option>
+                            <option value="OffDuty">Off Duty</option>
+                            <option value="OnJob" disabled>On Job</option>
+                        </select>
+                    </div>` : ""}
                 </div>
             </div>
         </article>

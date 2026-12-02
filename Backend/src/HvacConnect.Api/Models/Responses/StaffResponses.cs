@@ -68,6 +68,8 @@ public sealed record TechnicianSuggestionResponse
 
 public sealed record TechnicianScheduleResponse(TechnicianProfileResponse Technician, int ActiveJobs, IReadOnlyList<ScheduledJobResponse> Jobs);
 
+public sealed record TechnicianAvailabilityResponse(int TechnicianId, TechnicianAvailability Availability);
+
 public sealed record TechnicianProfileResponse
 {
     public int Id { get; init; }

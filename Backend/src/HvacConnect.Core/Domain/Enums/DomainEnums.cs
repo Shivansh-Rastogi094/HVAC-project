@@ -88,7 +88,8 @@ public enum CommentType
     UserComment,
     StatusChange,
     Assignment,
-    Resolution
+    Resolution,
+    WorkNote
 }
 
 public enum ImportJobStatus

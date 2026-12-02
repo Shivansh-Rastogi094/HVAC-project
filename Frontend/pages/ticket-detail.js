@@ -15,22 +15,22 @@ const TicketDetail = (() => {
         const owner = ticket.ownerCoordinatorId;
         const isOwner = owner && owner === user?.id;
         const coordinatorCanEdit = role === "coordinator" && (!owner || isOwner);
-        // Claim-first workflow: a coordinator must own (claim) the ticket before dispatching a technician.
-        const coordinatorCanAssign = role === "coordinator" && isOwner;
+        const coordinatorCanAssign = role === "coordinator" && (!owner || isOwner);
+        const assignable = ["Open", "Assigned"].includes(ticket.status);
         const next = statuses[statuses.indexOf(ticket.status) + 1];
         let nextStatus = null;
         if (!closed && next && next !== "Assigned") {
             if (role === "technician" && ticket.technicianDbId === user?.id && ["In Progress", "Resolved"].includes(next)) nextStatus = next;
-            if ((role === "superadmin" || coordinatorCanEdit)) nextStatus = next;
+            if (role === "superadmin" || coordinatorCanEdit && (next !== "Closed" || isOwner)) nextStatus = next;
             if (role === "vendoradmin" && next !== "Closed") nextStatus = next;
         }
         return {
             canClaim: !closed && !owner && (role === "coordinator" || role === "superadmin"),
             canTakeover: !closed && owner && !isOwner && role === "coordinator",
-            canAssign: !closed && (role === "superadmin" || role === "vendoradmin" || coordinatorCanAssign),
-            mustClaimFirst: !closed && !owner && role === "coordinator",
+            canAssign: assignable && (role === "superadmin" || role === "vendoradmin" || coordinatorCanAssign),
             canReopen: closed && role === "enduser",
             canInternal: role !== "enduser",
+            isSuperAdmin: role === "superadmin",
             nextStatus
         };
     }
@@ -87,6 +87,19 @@ const TicketDetail = (() => {
         advance(id, next) {
             if (next === "Resolved") { App.openResolveModal(id); return; }
             const message = (document.getElementById("updateStatusMsg")?.value || "").trim();
+            if (next === "Closed") {
+                const reviewed = Boolean(document.getElementById("resolutionReviewedCheck")?.checked);
+                const reason = (document.getElementById("adminOverrideReason")?.value || "").trim();
+                if (!reviewed) { App.showToast("Confirm that you reviewed the resolution notes before closing.", "error"); return; }
+                if (Auth.getCurrentUser()?.roleKey === "superadmin" && reason.length < 5) {
+                    App.showToast("Enter an administrative closure reason of at least 5 characters.", "error"); return;
+                }
+                run(() => Store.updateTicketStatus(id, next, message, "", {
+                    resolutionReviewed: reviewed,
+                    adminOverrideReason: reason
+                }), "Ticket closed.");
+                return;
+            }
             run(() => Store.updateTicketStatus(id, next, message), `Ticket moved to ${next}.`);
         },
         reopen(id) {
@@ -115,7 +128,7 @@ window.Pages["ticket-detail"] = function () {
         <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; margin-bottom: 16px;">
             <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 12px;">Dispatch</h4>
             ${can.canClaim ? `<button class="btn primary" onclick="TicketDetail.claim('${esc(ticket.id)}')"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i> Claim Ticket</button>` : ""}
-            ${can.mustClaimFirst ? `<p style="font-size:12px;color:#64748b;margin-top:8px"><i class="bi bi-info-circle" aria-hidden="true"></i> Claim this ticket to become its owner, then you can assign a technician.</p>` : ""}
+            ${can.canAssign && user.roleKey === "coordinator" && !ticket.ownerCoordinatorId ? `<p style="font-size:12px;color:#64748b;margin-top:8px"><i class="bi bi-info-circle" aria-hidden="true"></i> Assigning a technician will claim this ticket for you.</p>` : ""}
             ${can.canTakeover ? `
                 <div class="field"><label>Take over from ${esc(ticket.ownerCoordinatorName)} (reason required)</label>
                     <input id="takeoverReason" placeholder="e.g. Original coordinator is off shift"></div>
@@ -131,11 +144,18 @@ window.Pages["ticket-detail"] = function () {
             <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 12px;">Workflow</h4>
             ${can.nextStatus && can.nextStatus !== "Resolved" ? `<div class="field"><label>Activity note (optional, posted as a comment)</label>
                 <input id="updateStatusMsg" placeholder="e.g. On site, starting diagnostics"></div>` : ""}
+            ${can.nextStatus === "Closed" ? `
+                <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;">
+                    <input type="checkbox" id="resolutionReviewedCheck"> I reviewed the technician's resolution notes.
+                </label>
+                ${can.isSuperAdmin ? `<div class="field" style="margin-top:10px"><label for="adminOverrideReason">Administrative override reason *</label>
+                    <textarea id="adminOverrideReason" minlength="5" maxlength="500" placeholder="Explain why an administrative closure is required."></textarea></div>` : ""}` : ""}
             <div style="display:flex; gap:8px; margin-top:12px;">
                 ${can.nextStatus ? `<button class="btn primary" onclick="TicketDetail.advance('${esc(ticket.id)}','${can.nextStatus}')">${can.nextStatus === "Resolved" ? "Resolve (add notes)" : `Move to ${can.nextStatus}`}</button>` : ""}
                 ${can.canReopen ? `<button class="btn primary" onclick="TicketDetail.reopen('${esc(ticket.id)}')">Reopen Ticket</button>` : ""}
             </div>
-        </div>` : (ticket.status === "Open" && !ticket.ownerCoordinatorId ? `<p style="font-size:12px;color:#64748b">Waiting for a coordinator to claim and assign a technician.</p>` : "");
+        </div>` : (ticket.status === "Open" && !ticket.ownerCoordinatorId && !can.canAssign && !can.canClaim
+            ? `<p style="font-size:12px;color:#64748b">Waiting for a coordinator to claim and assign a technician.</p>` : "");
 
     return `
         <div style="margin-bottom: 16px;">
@@ -197,6 +217,7 @@ window.Pages["ticket-detail"] = function () {
                             <div class="comment-header">
                                 <span class="comment-author">${esc(c.author)}
                                     <span class="badge ${c.role === 'Technician' ? 'green' : 'blue'}" style="font-size:9px; padding:2px 5px;">${esc(c.role)}</span>
+                                    <span class="badge gray" style="font-size:9px; padding:2px 5px;">${esc(c.commentType === "WorkNote" ? "Work note" : c.commentType === "UserComment" ? "Customer comment" : c.commentType || "Comment")}</span>
                                     ${c.isInternal ? '<span class="badge purple" style="font-size:9px; padding:2px 5px;">Internal Only</span>' : ''}
                                 </span>
                                 <span class="comment-time">${esc(c.time)}</span>
@@ -208,6 +229,12 @@ window.Pages["ticket-detail"] = function () {
                     <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 6px;">Add Comment</label>
                     <textarea id="newCommentText" placeholder="Post an update, diagnostic reading, or message..."></textarea>
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+                        <label style="font-size:12px;color:#64748b">Purpose
+                            <select id="commentTypeSelect" style="margin-left:6px">
+                                <option value="UserComment">Customer comment</option>
+                                <option value="WorkNote">Work note / progress update</option>
+                            </select>
+                        </label>
                         ${can.canInternal ? `<label style="font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 6px; cursor: pointer;">
                             <input type="checkbox" id="commentInternalCheck"> Internal note (hide from customer)</label>` : "<span></span>"}
                         <button class="btn primary small" onclick="App.handleAddComment('${esc(ticket.id)}')">Post Comment</button>

@@ -16,10 +16,11 @@ public sealed class CommentService(IUnitOfWork uow) : ICommentService
     {
         var actor = await uow.Users.GetActiveAsync(actingUserId);
         if (actor is null) return ServiceError.Unauthorized();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         IQueryable<TicketComment> query = uow.TicketComments.Include(c => c.AuthorUser).Include(c => c.Ticket);
         if (actor.Role == UserRole.EndUser) query = query.Where(c => c.Ticket!.CanonicalCustomerId == actor.CustomerId && !c.IsInternalOnly);
         else if (actor.Role == UserRole.Technician) query = query.Where(c => c.Ticket!.AssignedTechnicianId == actor.Id);
-        else if (actor.Role == UserRole.VendorAdmin) query = query.Where(c => c.Ticket!.VendorId == actor.VendorId || c.Ticket.RaisedByUser!.VendorId == actor.VendorId);
+        else if (actor.Role == UserRole.VendorAdmin) query = query.Where(c => c.Ticket!.VendorId == actor.VendorId!.Value);
         var comments = await query.OrderBy(x => x.CreatedAt).Select(x => new CommentFeedItemResponse
         {
             Id = x.Id, TicketId = x.Ticket!.TicketNumber, Author = x.AuthorUser!.FirstName + " " + x.AuthorUser.LastName,
@@ -35,19 +36,16 @@ public sealed class CommentService(IUnitOfWork uow) : ICommentService
         if (text.Length < 2 || text.Length > 2000) return ServiceError.Validation("commentText", "Comment text must be 2–2000 characters.");
         var actor = await uow.Users.GetActiveAsync(x.AuthorUserId);
         if (actor is null) return ServiceError.Unauthorized();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         if (actor.Role == UserRole.EndUser && x.IsInternalOnly) return ServiceError.Forbidden();
         var ticket = await uow.ServiceTickets.FirstOrDefaultAsync(t => t.Id == ticketId);
         if (ticket is null) return ServiceError.NotFound();
         if (actor.Role == UserRole.EndUser && ticket.CanonicalCustomerId != actor.CustomerId ||
             actor.Role == UserRole.Technician && ticket.AssignedTechnicianId != actor.Id) return ServiceError.Forbidden();
-        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId) return ServiceError.Forbidden();
-        var type = actor.Role switch
-        {
-            UserRole.ServiceCoordinator => CommentType.Assignment,
-            UserRole.Technician => CommentType.Resolution,
-            UserRole.SuperAdmin or UserRole.VendorAdmin => CommentType.StatusChange,
-            _ => CommentType.UserComment
-        };
+        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId!.Value) return ServiceError.Forbidden();
+        var type = x.CommentType ?? CommentType.UserComment;
+        if (type is not (CommentType.UserComment or CommentType.WorkNote))
+            return ServiceError.Validation("commentType", "Choose a customer comment or a work note. Resolution and status comments are recorded by ticket actions.");
         var comment = new TicketComment { TicketId = ticketId, AuthorUserId = actor.Id, CommentType = type, CommentText = text, IsInternalOnly = x.IsInternalOnly };
         uow.TicketComments.Add(comment);
         await uow.SaveChangesAsync();

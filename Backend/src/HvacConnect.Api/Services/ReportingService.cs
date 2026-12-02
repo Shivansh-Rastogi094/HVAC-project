@@ -22,13 +22,21 @@ public sealed class ReportingService(IUnitOfWork uow) : IReportingService
         return ServiceResult<IReadOnlyList<AuditEntryResponse>>.Ok(entries);
     }
 
-    public async Task<ServiceResult<DashboardSummaryResponse>> GetDashboardSummaryAsync() =>
-        ServiceResult<DashboardSummaryResponse>.Ok(new DashboardSummaryResponse(
+    public async Task<ServiceResult<DashboardSummaryResponse>> GetDashboardSummaryAsync()
+    {
+        var nowUtc = DateTime.UtcNow;
+        var slaBreaches = await uow.ServiceTickets.CountAsync(ticket =>
+            ticket.TargetResolutionAt.HasValue &&
+            ((ticket.ResolvedAt.HasValue && ticket.ResolvedAt.Value > ticket.TargetResolutionAt.Value) ||
+             (!ticket.ResolvedAt.HasValue && ticket.TargetResolutionAt.Value < nowUtc)));
+
+        return ServiceResult<DashboardSummaryResponse>.Ok(new DashboardSummaryResponse(
             Vendors: await uow.Vendors.CountAsync(),
             Customers: await uow.CanonicalCustomers.CountAsync(),
             Locations: await uow.SiteLocations.CountAsync(),
             Assets: await uow.AssetEquipment.CountAsync(),
             OpenTickets: await uow.ServiceTickets.CountAsync(x => x.Status == TicketStatus.Open || x.Status == TicketStatus.Assigned || x.Status == TicketStatus.InProgress),
-            SlaBreaches: await uow.ServiceTickets.CountAsync(x => x.SLAState == SLAState.Breached),
+            SlaBreaches: slaBreaches,
             PendingDuplicates: await uow.DuplicateCandidates.CountAsync(x => x.Decision == DuplicateDecision.PendingReview)));
+    }
 }

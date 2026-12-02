@@ -33,12 +33,14 @@ public sealed record AssetCreateRequest(int SiteLocationId, AssetCategory Catego
 public sealed record TicketCreateRequest(string TicketNumber, int CanonicalCustomerId, int SiteLocationId, int AssetEquipmentId, int? VendorId,
     string Title, string? Description, TicketPriority Priority, int? RaisedByUserId, int ActingUserId) : IActorRequest;
 public sealed record TicketUpdateRequest(int ActingUserId, TicketStatus? Status, TicketPriority? Priority, SLAState? SLAState,
-    int? AssignedTechnicianId, string? ResolutionNotes) : IActorRequest;
+    int? AssignedTechnicianId, string? ResolutionNotes, bool ResolutionReviewed = false, string? AdminOverrideReason = null) : IActorRequest;
 public sealed record TicketClaimRequest(int CoordinatorId) : IActorRequest;
 public sealed record TicketTakeoverRequest(int CoordinatorId, string? Reason) : IActorRequest;
 public sealed record TicketAssignRequest(int ActingUserId, int TechnicianId) : IActorRequest;
-public sealed record TicketStatusRequest(int ActingUserId, TicketStatus Status, string? ResolutionNotes) : IActorRequest;
-public sealed record CommentCreateRequest(int AuthorUserId, string CommentText, bool IsInternalOnly) : IActorRequest;
+public sealed record TicketStatusRequest(int ActingUserId, TicketStatus Status, string? ResolutionNotes,
+    bool ResolutionReviewed = false, string? AdminOverrideReason = null) : IActorRequest;
+public sealed record CommentCreateRequest(int AuthorUserId, string CommentText, bool IsInternalOnly,
+    CommentType? CommentType = null) : IActorRequest;
 
 /// <summary>Query-string filters for GET /api/tickets.</summary>
 public sealed record TicketQuery(int? OwnerCoordinatorId, int? AssignedTechnicianId, int? VendorId, bool? UnclaimedOnly, bool? MyClaimed, TicketStatus? Status);
@@ -46,6 +48,7 @@ public sealed record TicketQuery(int? OwnerCoordinatorId, int? AssignedTechnicia
 // ---- Staff ----
 public sealed record TechnicianCreateRequest(string? FirstName, string? LastName, string? Email, string? Password, string? PhoneNumber,
     int VendorId, string? Specialisation, int ActingUserId, string? EmployeeCode = null) : IActorRequest;
+public sealed record TechnicianAvailabilityRequest(int ActingUserId, TechnicianAvailability? Availability) : IActorRequest;
 public sealed record CoordinatorCreateRequest(string? FirstName, string? LastName, string? Email, string? Password, string? PhoneNumber,
     int VendorId, int ActingUserId) : IActorRequest;
 

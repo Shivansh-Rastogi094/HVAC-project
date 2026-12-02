@@ -24,20 +24,21 @@ The API listens on `http://localhost:5000` by default and applies database migra
 | GET, POST | `/api/customers` | Canonical customer list and create |
 | GET | `/api/brand-accounts` | Vendor accounts linked to canonical customers |
 | GET, POST | `/api/locations` | Site list and create |
-| GET, POST | `/api/assets` | Equipment list and create |
+| GET, POST | `/api/assets` | Equipment list and create; `installDate` and `warrantyEndDate` are optional and remain unknown when omitted |
 | GET | `/api/tickets?actingUserId={id}` | Role-scoped ticket list, live SLA state; optional ownerCoordinatorId, assignedTechnicianId, vendorId, unclaimedOnly, myClaimed, status filters |
 | POST | `/api/tickets` | Raise ticket; requires actingUserId, site, asset, title, description, priority; API generates ticket number and SLA deadlines |
 | GET | `/api/tickets/{id}?actingUserId={id}` | Scoped details, owner, assignee, assigned by, and role-filtered comments |
-| PATCH | `/api/tickets/{id}` | Update priority; status changes are routed through console rules |
+| PATCH | `/api/tickets/{id}` | Update priority or perform a status step using the same lifecycle rules as `POST /api/tickets/{id}/status`; assignment uses the dedicated assign route |
 | POST | `/api/tickets/{id}/reopen` | End User reopens a closed ticket from their own customer; restores status and technician availability |
 | GET | `/api/tickets/{id}/technician-suggestions?actingUserId={id}` | Active technicians ranked by specialty match then open workload |
-| POST | `/api/tickets/{id}/assign` | Smart-match assignment with actor and vendor checks, account linking, auto-claim, comments, response timestamp, and availability refresh |
-| POST | `/api/tickets/{id}/status` | Role-scoped lifecycle step; resolution requires 5–5000 character notes |
-| POST | `/api/tickets/{id}/claim` | Atomically claim an unowned, open dispatch ticket; body: `{ "coordinatorId": 12 }` |
+| POST | `/api/tickets/{id}/assign` | Assign an active technician to an Open or Assigned ticket. Super Admin, matching Vendor Admin, or the owning Coordinator may assign; an unclaimed ticket is atomically claimed and assigned by a Coordinator. OffDuty, inactive, or ineligible technicians are rejected. |
+| POST | `/api/tickets/{id}/status` | Role-scoped lifecycle step; resolution requires 5–5000 character notes. Only the owning Coordinator can close a Resolved ticket after confirming resolution review; Super Admin closure requires a 5–500 character override reason and is audited. |
+| POST | `/api/tickets/{id}/claim` | Atomically claim an unowned, non-closed ticket; body: `{ "coordinatorId": 12 }` |
 | POST | `/api/tickets/{id}/takeover` | Transfer ticket ownership with a required 5–500 character reason; body: `{ "coordinatorId": 12, "reason": "..." }` |
-| POST | `/api/tickets/{id}/comments` | Add ticket comment |
+| POST | `/api/tickets/{id}/comments` | Add ticket comment; `commentType` selects the purpose independently of `isInternalOnly` visibility |
 | GET | `/api/technicians?actingUserId={id}&vendorId={id}` | Role-scoped technician roster |
 | POST | `/api/technicians` | Create technician; active vendor, strong password, unique email/code; accepts actingUserId, firstName, lastName, email, password, phoneNumber, vendorId, specialisation, optional employeeCode |
+| PATCH | `/api/technicians/{id}/availability` | Technician manages their own availability; matching Vendor Admin or Super Admin may manage the technician. Body: `{ "actingUserId": 12, "availability": "Available" }` or `"OffDuty"`; `OnJob` is derived from active assignments and cannot be set manually. |
 | GET | `/api/technicians/{id}/schedule?actingUserId={id}` | Authorized technician profile, open jobs by SLA deadline, live SLA state, refreshed availability |
 | GET | `/api/coordinators?actingUserId={id}&vendorId={id}` | Role-scoped service coordinator roster |
 | POST | `/api/coordinators` | Create service coordinator; accepts actingUserId, firstName, lastName, email, password, phoneNumber, vendorId |

@@ -19,10 +19,11 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
     {
         var actor = await uow.Users.GetActiveAsync(actingUserId);
         if (actor is null) return ServiceError.Unauthorized();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         IQueryable<ServiceTicket> query = uow.ServiceTickets;
         if (actor.Role == UserRole.EndUser) query = query.Where(t => t.CanonicalCustomerId == actor.CustomerId);
         else if (actor.Role == UserRole.Technician) query = query.Where(t => t.AssignedTechnicianId == actor.Id);
-        else if (actor.Role == UserRole.VendorAdmin) query = query.Where(t => t.VendorId == actor.VendorId || t.RaisedByUser!.VendorId == actor.VendorId);
+        else if (actor.Role == UserRole.VendorAdmin) query = query.Where(t => t.VendorId == actor.VendorId);
         else if (filter.MyClaimed == true) query = query.Where(t => t.OwnerCoordinatorId == actor.Id && t.Status != TicketStatus.Closed);
         if (filter.OwnerCoordinatorId.HasValue) query = query.Where(t => t.OwnerCoordinatorId == filter.OwnerCoordinatorId);
         if (filter.AssignedTechnicianId.HasValue) query = query.Where(t => t.AssignedTechnicianId == filter.AssignedTechnicianId);
@@ -67,7 +68,7 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
         {
             UserRole.EndUser => t.CanonicalCustomerId == actor.CustomerId,
             UserRole.Technician => t.AssignedTechnicianId == actor.Id,
-            UserRole.VendorAdmin => t.VendorId == actor.VendorId || t.RaisedByUserId == actor.Id,
+            UserRole.VendorAdmin => actor.VendorId.HasValue && t.VendorId == actor.VendorId.Value,
             _ => true
         };
         if (!visible) return ServiceError.NotFound();
@@ -110,6 +111,7 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
             ["description"] = descCheck.isValid ? [] : [descCheck.errorMessage]
         });
         if (actor.Role == UserRole.EndUser && actor.CustomerId != site.CanonicalCustomerId) return ServiceError.Forbidden();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         if (actor.Role == UserRole.VendorAdmin && !await uow.SiteLocations.AnyAsync(s => s.Id == site.Id && s.PrimaryVendorId == actor.VendorId)) return ServiceError.Forbidden();
 
         var (responseWindow, resolutionWindow) = SlaCalculator.GetDefaultDurations(x.Priority);
@@ -143,7 +145,8 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
     {
         if (x.Status.HasValue)
         {
-            var statusResult = await UpdateStatusAsync(id, new TicketStatusRequest(x.ActingUserId, x.Status.Value, x.ResolutionNotes));
+            var statusResult = await UpdateStatusAsync(id, new TicketStatusRequest(
+                x.ActingUserId, x.Status.Value, x.ResolutionNotes, x.ResolutionReviewed, x.AdminOverrideReason));
             return statusResult.Succeeded ? ServiceResult<object>.Ok(statusResult.Value!) : statusResult.Error!;
         }
         if (x.AssignedTechnicianId.HasValue) return ServiceError.BadRequest("Use POST /api/tickets/{id}/assign to apply console assignment rules.");
@@ -212,22 +215,40 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
     public async Task<ServiceResult<TicketAssignmentResponse>> AssignAsync(int id, TicketAssignRequest input)
     {
         var actor = await uow.Users.GetActiveAsync(input.ActingUserId);
-        if (actor is null || actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin or UserRole.ServiceCoordinator)) return ServiceError.Forbidden();
+        if (actor is null) return ServiceError.Forbidden();
         var ticket = await uow.ServiceTickets.Include(t => t.Asset).FirstOrDefaultAsync(t => t.Id == id);
         if (ticket is null) return ServiceError.NotFound();
-        if (ticket.Status == TicketStatus.Closed) return ServiceError.Conflict("Closed tickets cannot be assigned.");
-        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId && ticket.RaisedByUserId != actor.Id) return ServiceError.Forbidden();
-        var tech = await uow.Users.Include(u => u.Vendor).FirstOrDefaultAsync(u => u.Id == input.TechnicianId && u.Role == UserRole.Technician && u.IsActive);
+        var ticketAuthorization = TicketAssignmentPolicy.AuthorizeTicket(actor, ticket);
+        if (!ticketAuthorization.IsAllowed) return AssignmentError(ticketAuthorization);
+        var tech = await uow.Users.Include(u => u.Vendor)
+            .FirstOrDefaultAsync(u => u.Id == input.TechnicianId && u.Role == UserRole.Technician);
         if (tech is null) return ServiceError.BadRequest("Select an active technician.");
-        if (actor.Role == UserRole.VendorAdmin && tech.VendorId != actor.VendorId) return ServiceError.Forbidden();
-        // Coordinators must claim a ticket before dispatching it, so ownership is always explicit.
-        if (actor.Role == UserRole.ServiceCoordinator && ticket.OwnerCoordinatorId is null) return ServiceError.Conflict("Claim this ticket before assigning a technician.");
-        if (actor.Role == UserRole.ServiceCoordinator && ticket.OwnerCoordinatorId != actor.Id) return ServiceError.Conflict("Only the ticket owner can assign this ticket.");
+        var technicianAuthorization = TicketAssignmentPolicy.AuthorizeTechnician(actor, ticket, tech);
+        if (!technicianAuthorization.IsAllowed) return AssignmentError(technicianAuthorization);
         if (ticket.AssignedTechnicianId == tech.Id) return ServiceError.Conflict($"{tech.FirstName} {tech.LastName} is already assigned to this ticket.");
 
         var oldTechId = ticket.AssignedTechnicianId;
         var now = DateTime.UtcNow;
         await using var tx = await uow.BeginTransactionAsync();
+        var shouldClaim = actor.Role == UserRole.ServiceCoordinator && ticket.OwnerCoordinatorId is null;
+        var assignmentQuery = uow.ServiceTickets.Where(t => t.Id == id &&
+            (t.Status == TicketStatus.Open || t.Status == TicketStatus.Assigned));
+        if (actor.Role == UserRole.VendorAdmin) assignmentQuery = assignmentQuery.Where(t => t.VendorId == actor.VendorId);
+        if (actor.Role == UserRole.ServiceCoordinator)
+            assignmentQuery = assignmentQuery.Where(t => shouldClaim ? t.OwnerCoordinatorId == null : t.OwnerCoordinatorId == actor.Id);
+        var assigned = await assignmentQuery.ExecuteUpdateAsync(update => update
+            .SetProperty(t => t.AssignedTechnicianId, tech.Id)
+            .SetProperty(t => t.VendorId, tech.VendorId)
+            .SetProperty(t => t.AssignedByUserId, actor.Id)
+            .SetProperty(t => t.AssignedAt, now)
+            .SetProperty(t => t.Status, t => t.Status == TicketStatus.Open ? TicketStatus.Assigned : t.Status)
+            .SetProperty(t => t.RespondedAt, t => t.RespondedAt ?? now)
+            .SetProperty(t => t.OwnerCoordinatorId, t => shouldClaim ? actor.Id : t.OwnerCoordinatorId)
+            .SetProperty(t => t.ClaimedAt, t => shouldClaim ? now : t.ClaimedAt)
+            .SetProperty(t => t.UpdatedAt, now));
+        if (assigned == 0)
+            return ServiceError.Conflict("Ticket status or ownership changed; reload and try again.");
+
         // First job for this vendor at this customer: create the vendor's account for the customer on the fly.
         if (tech.VendorId is int vendorId && !await uow.BrandCustomerAccounts.AnyAsync(a => a.CanonicalCustomerId == ticket.CanonicalCustomerId && a.VendorId == vendorId))
         {
@@ -242,13 +263,10 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
                 AccountStatus = "Active", SourceSystem = "FirstTicketAssignment"
             });
         }
-        ticket.AssignedTechnicianId = tech.Id; ticket.VendorId = tech.VendorId; ticket.AssignedByUserId = actor.Id; ticket.AssignedAt = now;
-        if (ticket.Status == TicketStatus.Open) ticket.Status = TicketStatus.Assigned;
-        ticket.RespondedAt ??= now; ticket.UpdatedAt = now;
         uow.TicketComments.Add(new TicketComment
         {
             TicketId = id, AuthorUserId = actor.Id, CommentType = CommentType.Assignment,
-            CommentText = $"Assigned to {tech.FirstName} {tech.LastName} ({tech.Vendor?.BrandName ?? "Independent"}) by {actor.FirstName} {actor.LastName}."
+            CommentText = $"{(shouldClaim ? "Ticket claimed and " : "")}Assigned to {tech.FirstName} {tech.LastName} ({tech.Vendor?.BrandName ?? "Independent"}) by {actor.FirstName} {actor.LastName}."
         });
         await uow.SaveChangesAsync();
         if (oldTechId.HasValue && oldTechId != tech.Id) await availability.RefreshAsync(oldTechId.Value);
@@ -256,8 +274,8 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
         await tx.CommitAsync();
         return ServiceResult<TicketAssignmentResponse>.Ok(new TicketAssignmentResponse
         {
-            Id = ticket.Id, TicketNumber = ticket.TicketNumber, Status = ticket.Status, VendorId = ticket.VendorId,
-            AssignedTechnicianId = ticket.AssignedTechnicianId, AssignedByUserId = ticket.AssignedByUserId, AssignedAt = ticket.AssignedAt
+            Id = ticket.Id, TicketNumber = ticket.TicketNumber, Status = ticket.Status == TicketStatus.Open ? TicketStatus.Assigned : ticket.Status, VendorId = tech.VendorId,
+            AssignedTechnicianId = tech.Id, AssignedByUserId = actor.Id, AssignedAt = now
         });
     }
 
@@ -287,6 +305,27 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
         var previousTech = ticket.AssignedTechnicianId;
         var previousStatus = ticket.Status;
         var now = DateTime.UtcNow;
+
+        string? adminOverrideReason = null;
+        if (next == TicketStatus.Closed)
+        {
+            if (ticket.Status != TicketStatus.Resolved)
+                return ServiceError.Conflict("Only Resolved tickets can be closed.");
+            if (string.IsNullOrWhiteSpace(ticket.ResolutionNotes))
+                return ServiceError.Conflict("Resolution notes must be recorded before this ticket can be closed.");
+            if (!input.ResolutionReviewed)
+                return ServiceError.Validation("resolutionReviewed", "Confirm that you reviewed the resolution notes before closing.");
+
+            if (actor.Role == UserRole.ServiceCoordinator && ticket.OwnerCoordinatorId != actor.Id)
+                return ServiceError.Forbidden("Only the ticket's owning coordinator may close it.");
+            if (actor.Role == UserRole.SuperAdmin)
+            {
+                adminOverrideReason = input.AdminOverrideReason?.Trim();
+                if (string.IsNullOrWhiteSpace(adminOverrideReason) || adminOverrideReason.Length is < 5 or > 500)
+                    return ServiceError.Validation("adminOverrideReason", "An administrative closure reason of 5–500 characters is required.");
+            }
+        }
+
         ticket.Status = next; ticket.UpdatedAt = now;
         if (next == TicketStatus.Resolved)
         {
@@ -295,12 +334,22 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
         }
         if (next == TicketStatus.Closed) ticket.ClosedAt = now;
         if (next == TicketStatus.InProgress) ticket.RespondedAt ??= now;
-        if (!string.IsNullOrWhiteSpace(input.ResolutionNotes) && next != TicketStatus.Resolved) ticket.ResolutionNotes = notes;
+        if (!string.IsNullOrWhiteSpace(input.ResolutionNotes) && next is not (TicketStatus.Resolved or TicketStatus.Closed))
+            ticket.ResolutionNotes = notes;
         uow.TicketComments.Add(new TicketComment
         {
             TicketId = id, AuthorUserId = actor.Id,
             CommentType = next == TicketStatus.Resolved ? CommentType.Resolution : CommentType.StatusChange,
-            CommentText = next == TicketStatus.Resolved ? $"Ticket resolved. {notes}" : $"Status changed from {previousStatus} to {next} by {actor.FirstName} {actor.LastName}."
+            CommentText = next switch
+            {
+                TicketStatus.Resolved => $"Ticket resolved. {notes}",
+                TicketStatus.Closed when actor.Role == UserRole.SuperAdmin =>
+                    $"Ticket closed by Super Admin {actor.FirstName} {actor.LastName}. Resolution notes reviewed. Override reason: {adminOverrideReason}",
+                TicketStatus.Closed =>
+                    $"Ticket closed by owning coordinator {actor.FirstName} {actor.LastName}. Resolution notes reviewed.",
+                _ => $"Status changed from {previousStatus} to {next} by {actor.FirstName} {actor.LastName}."
+            },
+            IsInternalOnly = next == TicketStatus.Closed && actor.Role == UserRole.SuperAdmin
         });
         await uow.SaveChangesAsync();
         if (previousTech.HasValue) await availability.RefreshAsync(previousTech.Value);
@@ -324,7 +373,8 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
         await using var transaction = await uow.BeginTransactionAsync();
         var changed = await uow.ServiceTickets.Where(t => t.Id == id && t.Status == TicketStatus.Closed)
             .ExecuteUpdateAsync(set => set.SetProperty(t => t.Status, nextStatus).SetProperty(t => t.ClosedAt, (DateTime?)null)
-                .SetProperty(t => t.ResolvedAt, (DateTime?)null).SetProperty(t => t.UpdatedAt, now));
+                .SetProperty(t => t.ResolvedAt, (DateTime?)null).SetProperty(t => t.ResolutionNotes, (string?)null)
+                .SetProperty(t => t.UpdatedAt, now));
         if (changed == 0) return ServiceError.Conflict("Ticket status changed; refresh before reopening.");
         uow.TicketComments.Add(new TicketComment
         {
@@ -343,8 +393,12 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
         if (actor is null || actor.Role is not (UserRole.ServiceCoordinator or UserRole.VendorAdmin or UserRole.SuperAdmin)) return ServiceError.Forbidden();
         var ticket = await uow.ServiceTickets.Include(t => t.Asset).FirstOrDefaultAsync(t => t.Id == id);
         if (ticket is null) return ServiceError.NotFound();
-        if (actor.Role == UserRole.VendorAdmin && ticket.VendorId != actor.VendorId) return ServiceError.Forbidden();
-        var techQuery = uow.Users.Include(u => u.Vendor).Where(u => u.Role == UserRole.Technician && u.IsActive);
+        var authorization = TicketAssignmentPolicy.AuthorizeTicket(actor, ticket);
+        if (!authorization.IsAllowed) return AssignmentError(authorization);
+        var techQuery = uow.Users.Include(u => u.Vendor).Where(u =>
+            u.Role == UserRole.Technician && u.IsActive &&
+            u.AvailabilityStatus != TechnicianAvailability.OffDuty &&
+            u.Vendor != null && u.Vendor.IsActive && u.Vendor.Status == VendorStatus.Active);
         if (actor.Role == UserRole.VendorAdmin) techQuery = techQuery.Where(u => u.VendorId == actor.VendorId);
         var techs = await techQuery.ToListAsync();
         var ids = techs.Select(t => t.Id).ToArray();
@@ -367,10 +421,19 @@ public sealed class TicketService(IUnitOfWork uow, ITechnicianAvailabilityServic
     }
 
     /// <summary>Who may change a ticket: Super Admin; the ticket's vendor admin; its owning (or any, if unclaimed) coordinator; optionally its technician.</summary>
+    private static ServiceError AssignmentError(TicketAssignmentAuthorization authorization) =>
+        authorization.Failure switch
+        {
+            TicketAssignmentFailure.Forbidden => ServiceError.Forbidden(authorization.ErrorMessage),
+            TicketAssignmentFailure.Conflict => ServiceError.Conflict(authorization.ErrorMessage),
+            TicketAssignmentFailure.BadRequest => ServiceError.BadRequest(authorization.ErrorMessage),
+            _ => throw new ArgumentOutOfRangeException(nameof(authorization), authorization.Failure, "Unknown assignment authorization failure.")
+        };
+
     private static bool CanEdit(User actor, ServiceTicket t, bool allowTechnician) =>
         actor.Role == UserRole.SuperAdmin ||
         allowTechnician && actor.Role == UserRole.Technician && t.AssignedTechnicianId == actor.Id ||
-        actor.Role == UserRole.VendorAdmin && (t.VendorId == actor.VendorId || t.VendorId == null) ||
+        actor.Role == UserRole.VendorAdmin && actor.VendorId.HasValue && t.VendorId == actor.VendorId.Value ||
         actor.Role == UserRole.ServiceCoordinator && (t.OwnerCoordinatorId == actor.Id || t.OwnerCoordinatorId == null);
 
     private static bool SpecialisationMatches(string? specialisation, string category) => !string.IsNullOrWhiteSpace(specialisation) &&

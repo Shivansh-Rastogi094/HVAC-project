@@ -21,10 +21,13 @@ public sealed class StaffService(IUnitOfWork uow, ITechnicianAvailabilityService
     {
         var actor = await uow.Users.GetActiveAsync(actingUserId);
         if (actor is null || !IsStaffRole(actor)) return ServiceError.Forbidden();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         var query = uow.Users.Where(x => x.Role == UserRole.Technician).Include(x => x.Vendor).AsQueryable();
         // Vendor staff only see their own vendor's technicians.
         if (actor.Role == UserRole.VendorAdmin || actor.Role == UserRole.ServiceCoordinator && actor.VendorId.HasValue) query = query.Where(x => x.VendorId == actor.VendorId);
         if (vendorId.HasValue) query = query.Where(x => x.VendorId == vendorId);
+        var technicianIds = await query.Select(x => x.Id).ToListAsync();
+        foreach (var technicianId in technicianIds) await availability.RefreshAsync(technicianId);
         var techs = await query.OrderBy(x => x.LastName).ThenBy(x => x.FirstName).ThenBy(x => x.Id).Select(x => new TechnicianListItemResponse
         {
             Id = x.Id, EmployeeCode = x.EmployeeCode, FirstName = x.FirstName, LastName = x.LastName, Email = x.Email, PhoneNumber = x.PhoneNumber,
@@ -70,11 +73,46 @@ public sealed class StaffService(IUnitOfWork uow, ITechnicianAvailabilityService
         return ServiceResult<StaffResponse>.Created($"/api/technicians/{user.Id}", user.ToStaffResponse());
     }
 
+    public async Task<ServiceResult<TechnicianAvailabilityResponse>> UpdateAvailabilityAsync(
+        int technicianId,
+        TechnicianAvailabilityRequest request)
+    {
+        var actor = await uow.Users.GetActiveAsync(request.ActingUserId);
+        if (actor is null) return ServiceError.Unauthorized();
+        var technician = await uow.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == technicianId && u.Role == UserRole.Technician);
+        if (technician is null) return ServiceError.NotFound();
+
+        var canManage = actor.Role switch
+        {
+            UserRole.Technician => actor.Id == technician.Id,
+            UserRole.SuperAdmin => true,
+            UserRole.VendorAdmin => actor.VendorId.HasValue && actor.VendorId == technician.VendorId,
+            _ => false
+        };
+        if (!canManage) return ServiceError.Forbidden();
+        if (request.Availability is not (TechnicianAvailability.Available or TechnicianAvailability.OffDuty))
+            return ServiceError.Validation("availability", "Choose Available or OffDuty; OnJob is determined by active tickets.");
+
+        var changed = await uow.Users.Where(u => u.Id == technician.Id &&
+                !uow.ServiceTickets.Any(t => t.AssignedTechnicianId == technician.Id &&
+                    (t.Status == TicketStatus.Assigned || t.Status == TicketStatus.InProgress)))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(u => u.AvailabilityStatus, request.Availability.Value));
+        if (changed == 0)
+        {
+            await availability.RefreshAsync(technician.Id);
+            return ServiceError.Conflict("Availability cannot be changed while the technician has active tickets.");
+        }
+
+        return ServiceResult<TechnicianAvailabilityResponse>.Ok(
+            new TechnicianAvailabilityResponse(technician.Id, request.Availability.Value));
+    }
+
     public async Task<ServiceResult<TechnicianScheduleResponse>> GetScheduleAsync(int technicianId, int actingUserId)
     {
         var actor = await uow.Users.GetActiveAsync(actingUserId);
         var tech = await uow.Users.Include(u => u.Vendor).FirstOrDefaultAsync(u => u.Id == technicianId && u.Role == UserRole.Technician);
         if (actor is null || tech is null) return ServiceError.NotFound();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         var authorized = actor.Role switch
         {
             UserRole.Technician => actor.Id == tech.Id,
@@ -107,6 +145,7 @@ public sealed class StaffService(IUnitOfWork uow, ITechnicianAvailabilityService
     {
         var actor = await uow.Users.GetActiveAsync(actingUserId);
         if (actor is null || actor.Role is not (UserRole.SuperAdmin or UserRole.VendorAdmin)) return ServiceError.Forbidden();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         var query = uow.Users.Where(x => x.Role == UserRole.ServiceCoordinator).Include(x => x.Vendor).AsQueryable();
         if (actor.Role == UserRole.VendorAdmin) query = query.Where(x => x.VendorId == actor.VendorId);
         if (vendorId.HasValue) query = query.Where(x => x.VendorId == vendorId);

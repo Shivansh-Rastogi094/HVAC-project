@@ -85,6 +85,7 @@ window.Pages["asset-detail"] = function () {
                 <div class="info-item"><small>Serial Number</small><strong>${show(a.serial)}</strong></div>
                 <div class="info-item"><small>Refrigerant</small><strong>${show(a.refrigerant)}</strong></div>
                 <div class="info-item"><small>Install Date</small><strong>${show(a.installDate)}</strong></div>
+                <div class="info-item"><small>Warranty State</small><strong>${show(a.warrantyState)}</strong></div>
                 <div class="info-item"><small>Warranty Ends</small><strong>${show(a.warrantyEnd)}</strong></div>
             </div>
         </article>
