@@ -1,10 +1,15 @@
 using System.Text.Json;
 using HvacConnect.Core.Domain.Entities;
 using HvacConnect.Core.Domain.Enums;
-using HvacConnect.Infrastructure.Data;
+using HvacConnect.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 
-internal static class ApiImportMapping
+namespace HvacConnect.Api.Services.Imports;
+
+/// <summary>
+/// Maps vendor spreadsheet headers onto canonical import fields (with common aliases) and records duplicate candidates.
+/// </summary>
+public static class ImportFieldMapping
 {
     private static readonly Dictionary<string, string[]> Aliases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -63,7 +68,7 @@ internal static class ApiImportMapping
         return mappings;
     }
 
-    public static async Task AddDuplicateCandidate(HvacDbContext db, ImportJob job, ImportRow row, int customerId, string entityType,
+    public static async Task AddDuplicateCandidate(IUnitOfWork db, ImportJob job, ImportRow row, int customerId, string entityType,
         string candidateName, string? email, string? phone, string? accountNumber, string? address,
         (short score, DuplicateConfidenceLevel level, string reason) match)
     {

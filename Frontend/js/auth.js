@@ -99,10 +99,10 @@ const Auth = {
         if (window.HvacApi) {
             try {
                 const parts = name.trim().split(/\s+/);
-                const result = await window.HvacApi.signup({ firstName: parts[0] || "", lastName: parts.slice(1).join(" "),
+                // Create the account only; the user must sign in afterwards, so the returned tokens are not stored.
+                await window.HvacApi.signup({ firstName: parts[0] || "", lastName: parts.slice(1).join(" "),
                     email, password, companyName, billingAddress });
-                const user = this.applyAuthResult(result, false);
-                return { success: true, user };
+                return { success: true };
             } catch (error) {
                 return { success: false, error: error.message || "Unable to create account." };
             }

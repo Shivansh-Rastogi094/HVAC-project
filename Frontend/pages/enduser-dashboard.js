@@ -29,10 +29,10 @@ window.Pages["enduser-dashboard"] = function() {
     const cities = [...new Set(mySites.map(l => l.city).filter(Boolean))];
 
     const kpiItems = [
-        ["Registered Equipment", myAssets.length, "Across your facilities", "▣"],
-        ["Active Service Requests", activeRequests.length, "Being serviced by vendor", "▤"],
-        ["Maintained Locations", mySites.length, cities.length ? cities.slice(0, 3).join(" · ") + (cities.length > 3 ? " …" : "") : "Customer sites in your portfolio", "⌖"],
-        ["Completed Repairs", myTickets.filter(ticket => ticket.status === "Closed" || ticket.status === "Resolved").length, "Historical jobs", "✓"]
+        ["Registered Equipment", myAssets.length, "Across your facilities", '<i class="bi bi-cpu" aria-hidden="true"></i>'],
+        ["Active Service Requests", activeRequests.length, "Being serviced by vendor", '<i class="bi bi-ticket-detailed" aria-hidden="true"></i>'],
+        ["Maintained Locations", mySites.length, cities.length ? cities.slice(0, 3).join(" · ") + (cities.length > 3 ? " …" : "") : "Customer sites in your portfolio", '<i class="bi bi-geo-alt" aria-hidden="true"></i>'],
+        ["Completed Repairs", myTickets.filter(ticket => ticket.status === "Closed" || ticket.status === "Resolved").length, "Historical jobs", '<i class="bi bi-check-circle" aria-hidden="true"></i>']
     ];
 
     const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];

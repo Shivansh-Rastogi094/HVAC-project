@@ -67,6 +67,24 @@ public static class InputValidator
         return (true, string.Empty);
     }
 
+    public static (bool isValid, string errorMessage) ValidateStaffName(string? value, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return (false, $"{fieldName} is required.");
+
+        if (!string.Equals(value, value.Trim(), StringComparison.Ordinal))
+            return (false, $"{fieldName} cannot start or end with spaces.");
+
+        if (value.Length is < 2 or > 75)
+            return (false, $"{fieldName} must be between 2 and 75 characters.");
+
+        if (!Regex.IsMatch(value, @"^[\p{L}][\p{L} .'-]*$", RegexOptions.CultureInvariant) ||
+            !value.Any(char.IsLetter))
+            return (false, $"{fieldName} can contain letters, spaces, apostrophes, hyphens, and periods only.");
+
+        return (true, string.Empty);
+    }
+
     public static (bool isValid, string errorMessage) ValidateOptionalText(string? value, string fieldName, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Trim().Length <= maxLength)
@@ -104,6 +122,15 @@ public static class InputValidator
         return (true, string.Empty);
     }
 
+    /// <summary>Indian postal PIN: exactly 6 digits, first digit 1-8 (9 is reserved for the Army Postal Service).</summary>
+    public static (bool isValid, string errorMessage) ValidateIndianPinCode(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || !Regex.IsMatch(value.Trim(), @"^[1-8][0-9]{5}$", RegexOptions.CultureInvariant))
+            return (false, "PIN code must be a valid 6-digit Indian PIN code.");
+
+        return (true, string.Empty);
+    }
+
     public static (bool isValid, string errorMessage) ValidateEmail(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Trim().Length > 254 ||
@@ -128,6 +155,17 @@ public static class InputValidator
         if (string.IsNullOrWhiteSpace(value) ||
             !Regex.IsMatch(value, @"^\+?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}$", RegexOptions.CultureInvariant))
             return (false, "Enter a 10-digit phone number, for example 555-123-4567 or (555) 123-4567.");
+
+        return (true, string.Empty);
+    }
+
+    public static (bool isValid, string errorMessage) ValidateOptionalPhone(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? (true, string.Empty) : ValidatePhone(value);
+
+    public static (bool isValid, string errorMessage) ValidateIndianMobilePhone(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || !Regex.IsMatch(value, @"^[6-9][0-9]{9}$", RegexOptions.CultureInvariant))
+            return (false, "Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9.");
 
         return (true, string.Empty);
     }

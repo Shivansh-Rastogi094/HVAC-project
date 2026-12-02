@@ -218,7 +218,7 @@ public static class DatabaseSeeder
         // Role 2: Vendor Admins (One per Agency / Acquired Contractor)
         await AddUserIfMissing(db, new User
         {
-            Email = "arjun.mehta@bharatclimate.example",
+            Email = "",
             PasswordHash = PasswordService.HashPassword("Vendor@123"),
             FirstName = "Arjun",
             LastName = "Mehta",

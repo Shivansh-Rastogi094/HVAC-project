@@ -67,7 +67,7 @@ Acting user fields (`actingUserId`, `ActingUserId`, `CoordinatorId`, `AuthorUser
 
 ### Role-based access
 
-Role policies come from the token's `role` claim (`RolePolicies.cs`). Endpoints not listed here check the actor's role and scope inline (tickets, customers, locations, assets, technicians, coordinators, onboarding mutations, vendor creation).
+Role policies come from the token's `role` claim (`Security/RolePolicies.cs`, applied with `[Authorize(Policy = ...)]` on controllers). Endpoints not listed here check the actor's role and scope in their service class under `Services/` (tickets, customers, locations, assets, technicians, coordinators, onboarding mutations, vendor creation).
 
 | Endpoint | Allowed roles |
 |---|---|
@@ -79,3 +79,24 @@ Role policies come from the token's `role` claim (`RolePolicies.cs`). Endpoints 
 | `GET /api/onboarding` | Super Admin; Vendor Admin for their own vendor's checklist |
 
 Role and vendor claims are fixed when the access token is issued, so a role or vendor change takes effect within 15 minutes (on the next refresh).
+
+## Code layout (HvacConnect.Api)
+
+Layered MVC: **Controller → Service → Repository / Unit of Work → EF Core → PostgreSQL**. Routes and JSON shapes are unchanged from the earlier minimal-API version.
+
+| Folder | What lives there |
+|---|---|
+| `Program.cs` | Startup only; calls the extension methods below |
+| `Extensions/` | DI registration (`AddPersistence`, `AddJwtAuthentication`, `AddApplicationServices`, `AddApiControllers`, `AddSwaggerDocumentation`) and the middleware pipeline |
+| `Config/` | Typed settings: `JwtOptions` (`Jwt` section), database connection name |
+| `Security/` | `JwtTokenService` (access tokens), `RefreshTokenService` (rotating refresh tokens), `HvacClaims`, `RolePolicies` |
+| `Filters/` | `ActorBindingFilter`: checks or fills `actingUserId`-style fields from the signed-in user (403 on mismatch) |
+| `Controllers/` | One thin controller per resource; `ApiControllerBase` maps service results to HTTP status codes |
+| `Services/` (+ `Interfaces/`) | Business rules, one service per area; return `ServiceResult<T>` instead of HTTP types |
+| `Models/Requests`, `Models/Responses` | Request records and response DTOs |
+| `Mapping/` | Entity → DTO conversions |
+| `Common/` | `ServiceResult<T>` / `ServiceError` |
+
+Repositories live in `HvacConnect.Infrastructure/Repositories` (`IRepository<T>`, `IUserRepository`, `IUnitOfWork`). Repositories are queryable, so services compose LINQ that EF Core still turns into one SQL query.
+
+To add an endpoint: add request/response models, add a method to the service interface and implementation, then add a controller action that calls it and returns `ToActionResult(...)`.

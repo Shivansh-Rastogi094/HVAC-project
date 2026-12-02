@@ -42,6 +42,10 @@ window.App = (function () {
     ],
   };
 
+  // Bootstrap Icons shown beside each sidebar entry
+  const navIcons = { "dashboard": "speedometer2", "vendor-dashboard": "speedometer2", "coordinator-dashboard": "speedometer2", "technician-dashboard": "speedometer2", "enduser-dashboard": "speedometer2", "imports": "cloud-arrow-up", "duplicates": "intersect", "onboarding": "clipboard-check", "vendors": "building", "customers": "people", "assets": "cpu", "technicians": "person-gear", "tickets": "ticket-detailed", "locations": "geo-alt" };
+  const icon = (name, extraClass = "") => `<i class="bi bi-${name}${extraClass ? " " + extraClass : ""}" aria-hidden="true"></i>`;
+
   /** Build the sidebar HTML using CSS classes that match main.css */
   function renderSidebar() {
     const user = Auth.getCurrentUser();
@@ -55,7 +59,7 @@ window.App = (function () {
      const linksHtml = items.map(item => {
       const isActive = currentHash === item.key ? ' active' : '';
       return `<a href="#${item.key}" class="nav-link${isActive}" data-key="${item.key}">
-                <span>${item.label}</span>
+                ${icon(navIcons[item.key] || "circle")}<span>${item.label}</span>
               </a>`;
     }).join('');
 
@@ -91,9 +95,12 @@ window.App = (function () {
     });
   }
 
-    /** Open Add Equipment Modal */
-  function openCreateAssetModal() {
+  const refrigerantOptions = ["R-410A", "R-32", "R-22", "R-134a", "R-404A", "R-407C", "R-454B", "R-290 (Propane)",
+    "R-744 (CO2)", "R-717 (Ammonia)", "R-1234yf", "N/A (Chilled water / no refrigerant)"];
+  let assetFormValidator = null;
 
+  /** Open Add Equipment Modal */
+  function openCreateAssetModal() {
     const modal = document.getElementById('modalContainer');
     // End users only see the locations registered to their own company.
     const sites = Store.visibleLocations();
@@ -106,165 +113,131 @@ window.App = (function () {
       showToast(isEndUser ? "Add a location first, then register equipment at it." : "No locations exist yet. Add a location first.", "error");
       return;
     }
+    const today = new Date().toISOString().slice(0, 10);
 
     modal.innerHTML = `
       <div class="modal-overlay">
         <div class="modal large">
-
           <div class="modal-header">
             <h2>Add Equipment Unit</h2>
-            <button class="close-btn" onclick="App.closeModal()">✕</button>
+            <button class="close-btn" type="button" aria-label="Close" onclick="App.closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
           </div>
-
           <div class="modal-body">
-
-            <div class="form-grid">
-
+            <form class="form-grid" novalidate onsubmit="return false;">
               <div class="form-group">
-                <label>Asset ID *</label>
-                <input type="text"
-                       id="assetId"
-                       placeholder="AHU-00182">
-              </div>
-
-              <div class="form-group">
-                <label>Category *</label>
+                <label for="assetCategory">Category *</label>
                 <select id="assetCategory">
-                  <option value="">Select Category</option>
-                  <option value="Air Handling Unit">Air Handling Unit</option>
-                  <option value="Rooftop Unit">Rooftop Unit</option>
-                  <option value="Chiller">Chiller</option>
-                  <option value="Boiler">Boiler</option>
-                  <option value="Walk-in Cooler">Walk-in Cooler</option>
-                  <option value="Refrigeration Rack">Refrigeration Rack</option>
+                  <option value="">Select category</option>
+                  ${["Air Handling Unit", "Rooftop Unit", "Chiller", "Boiler", "Walk-in Cooler", "Refrigeration Rack"].map(name => `<option value="${name}">${name}</option>`).join("")}
                 </select>
               </div>
-
               <div class="form-group">
-                <label>Category Code *</label>
-                <select id="categoryCode" disabled>
-                  <option value="">Select Category First</option>
-                  <option value="AHU">AHU</option>
-                  <option value="RTU">RTU</option>
-                  <option value="CH">CH</option>
-                  <option value="BLR">BLR</option>
-                  <option value="WIK">WIK</option>
-                  <option value="RCK">RCK</option>
-                </select>
+                <label for="manufacturer">Manufacturer *</label>
+                <input type="text" id="manufacturer" maxlength="60" placeholder="e.g. Carrier, Daikin, Blue Star">
               </div>
-
               <div class="form-group">
-                <label>Manufacturer *</label>
-                <input type="text"
-                       id="manufacturer"
-                       placeholder="Carrier">
+                <label for="model">Model *</label>
+                <input type="text" id="model" maxlength="40" placeholder="e.g. 39HQ or FXMQ-125PAVE">
               </div>
-
               <div class="form-group">
-                <label>Model *</label>
-                <input type="text"
-                       id="model"
-                       placeholder="39HQ">
+                <label for="serial">Serial Number *</label>
+                <input type="text" id="serial" maxlength="40" autocomplete="off" placeholder="As printed on the unit, e.g. SN-CR-992144">
               </div>
-
               <div class="form-group">
-                <label>Serial Number *</label>
-                <input type="text"
-                       id="serial"
-                       placeholder="SN-CR-992144">
-              </div>
-
-              <div class="form-group">
-                <label>${isEndUser ? "Your Location *" : "Location *"}</label>
+                <label for="siteId">${isEndUser ? "Your Location *" : "Location *"}</label>
                 <select id="siteId">
-                  <option value="">Select Location</option>
+                  <option value="">Select location</option>
                   ${siteOptions}
                 </select>
               </div>
-
               <div class="form-group">
-                <label>Location Name</label>
-                <input type="text"
-                       id="locationName"
-                       readonly
-                       placeholder="Filled from the selected location">
+                <label for="refrigerant">Refrigerant *</label>
+                <select id="refrigerant">
+                  <option value="">Select refrigerant</option>
+                  ${refrigerantOptions.map(name => `<option value="${name}">${name}</option>`).join("")}
+                </select>
               </div>
-
               <div class="form-group">
-                <label>Refrigerant *</label>
-                <input type="text"
-                       id="refrigerant"
-                       placeholder="N/A (Chilled Water)">
+                <label for="installDate">Install Date *</label>
+                <input type="date" id="installDate" min="1980-01-01" max="${today}">
               </div>
-
               <div class="form-group">
-                <label>Install Date *</label>
-                <input type="date"
-                       id="installDate">
+                <label for="warrantyEnd">Warranty End Date *</label>
+                <input type="date" id="warrantyEnd">
               </div>
-
               <div class="form-group">
-                <label>Warranty End Date *</label>
-                <input type="date"
-                       id="warrantyEnd">
-              </div>
-
-              <div class="form-group">
-                <label>Status *</label>
+                <label for="assetStatus">Status *</label>
                 <select id="assetStatus">
-                  <option value="">Select Status</option>
+                  <option value="">Select status</option>
                   <option value="Active">Active</option>
                   <option value="Inactive">Inactive</option>
                   <option value="Maintenance Due">Maintenance Due</option>
                   <option value="Out Of Service">Out Of Service</option>
                 </select>
               </div>
-
-            </div>
-
+            </form>
           </div>
-
           <div class="modal-footer">
-            <button class="btn"
-                    onclick="App.closeModal()">
-              Cancel
-            </button>
-
-            <button class="btn primary"
-                    onclick="App.saveAsset()">
-              Save Equipment
-            </button>
+            <button class="btn" type="button" onclick="App.closeModal()">Cancel</button>
+            <button class="btn primary" type="button" id="assetSubmit" disabled onclick="App.saveAsset()">Save Equipment</button>
           </div>
-
         </div>
       </div>
     `;
-
     modal.style.display = 'flex';
 
-    // Auto-populate Category Code
-
-    const category = document.getElementById('assetCategory');
-    const categoryCode = document.getElementById('categoryCode');
-
-    const mapping = {
-        "Air Handling Unit": "AHU",
-        "Rooftop Unit": "RTU",
-        "Chiller": "CH",
-        "Boiler": "BLR",
-        "Walk-in Cooler": "WIK",
-        "Refrigeration Rack": "RCK"
-    };
-
-    category.addEventListener('change', function () {
-        categoryCode.value = mapping[this.value] || "";
+    // Serial numbers are stored upper-case without spaces.
+    document.getElementById('serial').addEventListener('input', event => {
+      event.target.value = event.target.value.toUpperCase().replace(/\s+/g, "");
     });
 
-    document.getElementById('siteId').addEventListener('change', function () {
-        const site = sites.find(s => s.id === this.value);
-        document.getElementById('locationName').value = site ? site.name : "";
-    });
-}
+    const { rules, first } = FormValidator;
+    const existingSerials = new Set(Store.assets.map(a => (a.serial || "").toUpperCase()).filter(Boolean));
+    const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
+    const pattern = (value, regex, message) => regex.test(value) ? "" : message;
+
+    assetFormValidator = FormValidator.attach({
+      assetCategory: { validate: value => rules.required("Category", value) },
+      manufacturer: {
+        validate: value => first(rules.required("Manufacturer", value), () => rules.length("Manufacturer", value, 2, 60),
+          () => pattern(value, /^[A-Za-z0-9][A-Za-z0-9 &.,'()-]*$/, "Manufacturer can contain letters, numbers, spaces and & . , ' ( ) -"),
+          () => pattern(value, /[A-Za-z]/, "Manufacturer must include letters."))
+      },
+      model: {
+        validate: value => first(rules.required("Model", value), () => rules.length("Model", value, 2, 40),
+          () => pattern(value, /^[A-Za-z0-9][A-Za-z0-9 .\/_-]*$/, "Model can contain letters, numbers, spaces and . / _ -"))
+      },
+      serial: {
+        validate: value => first(rules.required("Serial number", value), () => rules.length("Serial number", value, 4, 40),
+          () => pattern(value, /^[A-Z0-9][A-Z0-9\/-]*$/, "Serial number can contain letters, numbers, / and - only."),
+          () => pattern(value, /\d/, "Serial number must include at least one digit."),
+          () => existingSerials.has(value) ? "A unit with this serial number is already registered." : "")
+      },
+      siteId: { validate: value => first(rules.required("Location", value),
+        () => sites.some(site => site.id === value) ? "" : "Select one of your locations.") },
+      refrigerant: { validate: value => rules.required("Refrigerant", value) },
+      installDate: {
+        validate: value => {
+          if (!value) return "Install date is required.";
+          const date = new Date(value);
+          if (date > new Date()) return "Install date cannot be in the future.";
+          if (date < new Date("1980-01-01")) return "Install date must be on or after 1 Jan 1980.";
+          return "";
+        }
+      },
+      warrantyEnd: {
+        watch: ['installDate'],
+        validate: (value, all) => {
+          if (!value) return "Warranty end date is required.";
+          const date = new Date(value);
+          if (date <= todayDate) return "Warranty end date must be a future date.";
+          if (all.installDate && date <= new Date(all.installDate)) return "Warranty end date must be after the install date.";
+          return "";
+        }
+      },
+      assetStatus: { validate: value => rules.required("Status", value) }
+    }, document.getElementById('assetSubmit'));
+  }
 
 function createPagination(data, pageSize, renderCallback, paginationId, options) {
   if (!Array.isArray(data)) {
@@ -388,120 +361,20 @@ function setupPaginationControls() {
 }
 
 
-/** Temporary Save Function */
 async function saveAsset() {
-
-
-  const saveBtn = document.querySelector(
-    '.modal-footer .btn.primary'
-);
-
+    if (!assetFormValidator || !assetFormValidator.check()) {
+      App.showToast('Please fix the highlighted fields.', 'error');
+      return;
+    }
+    const v = assetFormValidator.values();
+    const site = Store.visibleLocations().find(s => s.id === v.siteId);
     const asset = {
-        id: document.getElementById('assetId').value.trim(),
-        category: document.getElementById('assetCategory').value.trim(),
-        categoryCode: document.getElementById('categoryCode').value.trim(),
-        manufacturer: document.getElementById('manufacturer').value.trim(),
-        model: document.getElementById('model').value.trim(),
-        serial: document.getElementById('serial').value.trim(),
-        siteId: document.getElementById('siteId').value.trim(),
-        locationName: document.getElementById('locationName').value.trim(),
-        refrigerant: document.getElementById('refrigerant').value.trim(),
-        installDate: document.getElementById('installDate').value,
-        warrantyEnd: document.getElementById('warrantyEnd').value,
-        status: document.getElementById('assetStatus').value
+      category: v.assetCategory,
+      manufacturer: v.manufacturer, model: v.model, serial: v.serial, siteId: v.siteId,
+      locationName: site ? site.name : "", refrigerant: v.refrigerant,
+      installDate: v.installDate, warrantyEnd: v.warrantyEnd, status: v.assetStatus
     };
-
-    if (!asset.id) {
-    App.showToast('Asset ID is required', 'error');
-    return;
-}
-
-if (!asset.category) {
-    App.showToast('Please select a category', 'error');
-    return;
-}
-
-if (!asset.categoryCode) {
-    App.showToast('Category Code is required', 'error');
-    return;
-}
-
-if (!asset.manufacturer) {
-    App.showToast('Manufacturer is required', 'error');
-    return;
-}
-
-if (!asset.model) {
-    App.showToast('Model is required', 'error');
-    return;
-}
-
-if (!asset.serial) {
-    App.showToast('Serial Number is required', 'error');
-    return;
-}
-
-if (!asset.siteId) {
-    App.showToast('Please select a location', 'error');
-    return;
-}
-
-if (!asset.refrigerant) {
-    App.showToast('Refrigerant is required', 'error');
-    return;
-}
-
-if (!asset.installDate) {
-    App.showToast('Install Date is required', 'error');
-    return;
-}
-
-if (!asset.warrantyEnd) {
-    App.showToast('Warranty End Date is required', 'error');
-    return;
-}
-
-if (!asset.status) {
-    App.showToast('Please select a status', 'error');
-    return;
-}
-
-const assetPattern = /^[A-Z]{2,5}-\d{3,10}$/;
-
-if (!assetPattern.test(asset.id)) {
-    App.showToast('Asset ID should be like AHU-00182', 'error');
-    return;
-}
-
-const categoryCodePattern = /^[A-Z]{2,5}$/;
-
-if (!categoryCodePattern.test(asset.categoryCode)) {
-    App.showToast('Invalid Category Code', 'error');
-    return;
-}
-
-if (!Store.visibleLocations().some(site => site.id === asset.siteId)) {
-    App.showToast('Select one of your locations', 'error');
-    return;
-}
-
-const today = new Date();
-today.setHours(0,0,0,0);
-
-const warrantyDate = new Date(asset.warrantyEnd);
-
-if (warrantyDate <= today) {
-    App.showToast('Warranty End Date must be a future date', 'error');
-    return;
-}
-
-const installDate = new Date(asset.installDate);
-
-if (warrantyDate <= installDate) {
-    App.showToast('Warranty End Date must be after Install Date', 'error');
-    return;
-}
-
+    const saveBtn = document.getElementById('assetSubmit');
     if (saveBtn) saveBtn.disabled = true;
     try {
       await Store.createAsset(asset);
@@ -510,12 +383,10 @@ if (warrantyDate <= installDate) {
       if (saveBtn) saveBtn.disabled = false;
       return;
     }
-
     App.showToast('Equipment added successfully', 'success');
     App.closeModal();
     // The asset list picks up the reloaded Store (newest first) on render.
     Router.loadCurrentPage();
-
 }
 
 /** Close Modal */
@@ -532,8 +403,24 @@ function closeModal() {
 
   /** Navigate to a page */
   function navigate(page) {
+    // The page renders with an empty search box and filters, so clear any filter left over from a previous visit.
+    if (location.hash.replace(/^#/, "") !== page) paginationControllers.get(page)?.setFilters("", {});
     location.hash = page;
     updateActiveLink();
+  }
+
+  /** Open a page from the dashboard and pre-apply its search box / filter dropdowns. */
+  function openQualityItem(page, preset = {}) {
+    navigate(page);
+    setTimeout(() => {
+      const search = document.querySelector("#pageContent [data-filter]");
+      if (search && preset.search) search.value = preset.search;
+      Object.entries(preset.filters || {}).forEach(([id, value]) => {
+        const select = document.getElementById(id);
+        if (select) select.value = value;
+      });
+      if (preset.search || preset.filters) globalSearch();
+    }, 0);
   }
 
   /** Log out */
@@ -682,7 +569,7 @@ function openRepairHistory(assetId) {
         `).join('')
         : `
             <div class="empty-service-history">
-                <div class="empty-service-icon">🔧</div>
+                <div class="empty-service-icon"><i class="bi bi-tools" aria-hidden="true"></i></div>
 
                 <h3>No service history available</h3>
 
@@ -714,7 +601,7 @@ function openRepairHistory(assetId) {
                         class="close-btn"
                         aria-label="Close repair history"
                         onclick="App.closeModal()">
-                        ✕
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
                     </button>
 
                 </div>
@@ -902,7 +789,7 @@ function openResolveModal(ticketId) {
                     <button class="close-btn"
                             style="background:none;border:none;font-size:24px;cursor:pointer;"
                             onclick="App.closeModal()">
-                        ✕
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
                     </button>
                 </div>
 
@@ -1256,7 +1143,7 @@ async function saveResolution(ticketId) {
         <div class="modal large">
           <div class="modal-header">
             <h2>Raise a Service Ticket</h2>
-            <button class="close-btn" onclick="App.closeModal()">✕</button>
+            <button class="close-btn" type="button" aria-label="Close" onclick="App.closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
           </div>
           <div class="modal-body">
             <p style="font-size:13px;color:#64748b;margin-bottom:14px">Tell us which unit has a problem. A service coordinator will pick it up and send a technician.</p>
@@ -1352,6 +1239,48 @@ async function saveResolution(ticketId) {
     showToast(`Ticket ${created.ticketNumber} raised. A coordinator will assign a technician.`, "success");
     openTicketDetail(created.ticketNumber);
   }
+  /** Give every table cell a data-label from its column header so tables can stack into cards on
+   *  narrow screens instead of scrolling sideways (see .table-stack in css/ux-standards.css). */
+  function labelTables(root) {
+    root.querySelectorAll('table').forEach(table => {
+      const headers = Array.from(table.querySelectorAll('thead th')).map(th => th.textContent.trim());
+      if (!headers.length) return;
+      table.classList.add('table-stack');
+      table.querySelectorAll('tbody tr').forEach(row => {
+        let column = 0;
+        Array.from(row.cells).forEach(cell => {
+          if (!cell.hasAttribute('data-label')) cell.setAttribute('data-label', headers[column] || '');
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+  }
+
+  /** Stack a table into cards only when its columns cannot fit the space available. */
+  function fitTables(root) {
+    root.querySelectorAll('table.table-stack').forEach(table => {
+      const container = table.parentElement;
+      if (!container) return;
+      table.classList.remove('is-stacked');
+      if (table.scrollWidth > container.clientWidth + 1) table.classList.add('is-stacked');
+    });
+  }
+
+  function watchTables() {
+    const content = document.getElementById('pageContent');
+    if (!content) return;
+    const refresh = () => { labelTables(content); fitTables(content); };
+    refresh();
+    let pending = false;
+    const schedule = () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; refresh(); });
+    };
+    new MutationObserver(schedule).observe(content, { childList: true, subtree: true });
+    window.addEventListener('resize', schedule);
+  }
+
   /** Init */
   async function init() {
     const user = await Auth.refreshSession();
@@ -1383,6 +1312,9 @@ async function saveResolution(ticketId) {
 
     // Mobile menu
     setupMobileMenu();
+
+    // Responsive tables
+    watchTables();
 
     // Sidebar
     renderSidebar();
@@ -1458,6 +1390,7 @@ return {
     logout,
     openCreateAssetModal,
     saveAsset,
+    openQualityItem,
     openRepairHistory,
     closeModal,
     showToast,

@@ -28,14 +28,41 @@
         return refreshing;
     };
 
+    // fetch() cannot report upload progress, so file uploads go through XHR and come back as a normal Response.
+    const xhrSend = (url, init) => new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(init.method || "GET", url);
+        Object.entries(init.headers || {}).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+        xhr.upload.onprogress = event => { if (event.lengthComputable) window.Loader?.setUploadProgress(event.loaded, event.total); };
+        xhr.onload = () => resolve(new Response([204, 205, 304].includes(xhr.status) ? null : xhr.responseText,
+            { status: xhr.status, headers: { "Content-Type": xhr.getResponseHeader("Content-Type") || "application/json" } }));
+        xhr.onerror = () => reject(new TypeError("Failed to fetch"));
+        xhr.send(init.body);
+    });
+
+    const loaderLabel = (path, method, isUpload) => /^\/auth\/(login|signup|refresh|me)\b/.test(path) ? "Authenticating…"
+        : /^\/auth\/logout\b/.test(path) ? "Signing out…"
+        : isUpload ? "Uploading…"
+        : method === "DELETE" ? "Deleting…" : method && method !== "GET" ? "Saving…" : "Loading…";
+
+    // Every API call shows the global loading indicator (see js/loader.js) until it settles.
     const request = async (path, options = {}, retried = false) => {
+        const isUpload = options.body instanceof FormData;
+        if (retried) return send(path, options, retried, isUpload);
+        window.Loader?.begin(loaderLabel(path, options.method, isUpload));
+        try { return await send(path, options, retried, isUpload); }
+        finally { window.Loader?.end(); }
+    };
+
+    const send = async (path, options, retried, isUpload) => {
         const accessToken = window.Auth?.getTokens()?.accessToken;
-        const response = await fetch(`${base}${path}`, {
+        const init = {
             ...options,
-            headers: { ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+            headers: { ...(isUpload ? {} : { "Content-Type": "application/json" }),
                 ...(accessToken && !isAuthPath(path) ? { Authorization: `Bearer ${accessToken}` } : {}),
                 ...(options.headers || {}) }
-        });
+        };
+        const response = isUpload ? await xhrSend(`${base}${path}`, init) : await fetch(`${base}${path}`, init);
         if (response.status === 401 && !isAuthPath(path)) {
             if (!retried && await refreshTokens()) return request(path, options, true);
             window.Auth?.handleSessionExpired();

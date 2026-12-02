@@ -23,10 +23,10 @@ window.Pages["technician-dashboard"] = function() {
     const mySites = Store.locations.filter(l => siteIds.includes(l.id));
 
     const kpiItems = [
-        ["My Assigned Jobs", myTickets.length, "Total assigned work", "▤"],
-        ["Currently In Progress", inProgress.length, "Active field tasks", "⚒"],
-        ["SLA At Risk / Breached", openTickets.filter(t => t.slaState === "At Risk" || t.slaState === "Breached").length, "High priority jobs", "!"],
-        ["Completed", completed.length, "Resolved or closed tickets", "✓"]
+        ["My Assigned Jobs", myTickets.length, "Total assigned work", '<i class="bi bi-ticket-detailed" aria-hidden="true"></i>'],
+        ["Currently In Progress", inProgress.length, "Active field tasks", '<i class="bi bi-tools" aria-hidden="true"></i>'],
+        ["SLA At Risk / Breached", openTickets.filter(t => t.slaState === "At Risk" || t.slaState === "Breached").length, "High priority jobs", '<i class="bi bi-exclamation-octagon" aria-hidden="true"></i>'],
+        ["Completed", completed.length, "Resolved or closed tickets", '<i class="bi bi-check-circle" aria-hidden="true"></i>']
     ];
 
 

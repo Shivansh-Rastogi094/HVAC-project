@@ -68,25 +68,25 @@ window.Pages["assets"] = function() {
                             <span class="asset-symbol">${a.categoryCode}</span>
                             ${UI.badge(a.status)}
                         </div>
-                        <h3 style="font-size:16px; margin-bottom: 2px;">${a.id}</h3>
-                        <p class="asset-type">${a.category}</p>
+                        <h3 style="font-size:16px; margin-bottom: 2px;" title="${a.id}">${a.id}</h3>
+                        <p class="asset-type" title="${a.category}">${a.category}</p>
                         
                         <div class="info-grid" style="grid-template-columns: 1fr 1fr; padding: 10px; gap: 8px; margin-bottom: 10px;">
                             <div class="info-item">
                                 <small>Manufacturer</small>
-                                <strong>${a.manufacturer}</strong>
+                                <strong title="${a.manufacturer}">${a.manufacturer}</strong>
                             </div>
                             <div class="info-item">
                                 <small>Model</small>
-                                <strong>${a.model}</strong>
+                                <strong title="${a.model}">${a.model}</strong>
                             </div>
                             <div class="info-item">
                                 <small>Serial Number</small>
-                                <code>${a.serial}</code>
+                                <code title="${a.serial}">${a.serial}</code>
                             </div>
                             <div class="info-item">
                                 <small>Refrigerant</small>
-                                <strong>${a.refrigerant}</strong>
+                                <strong title="${a.refrigerant}">${a.refrigerant}</strong>
                             </div>
                         </div>
 
@@ -99,7 +99,7 @@ window.Pages["assets"] = function() {
                     </div>
 
                     <div class="asset-actions">
-                        <a href="#" onclick="App.openAssetDetail('${a.id}'); return false;">View Specifications & Repair History →</a>
+                        <a href="#" onclick="App.openAssetDetail('${a.id}'); return false;">View Specifications & Repair History <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
                     </div>
                 </article>
             `).join("")}

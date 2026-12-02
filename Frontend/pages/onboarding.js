@@ -1087,7 +1087,7 @@
 
                         const statusText =
                             task.completed
-                                ? "✓ Verified by " +
+                                ? '<i class="bi bi-patch-check" aria-hidden="true"></i> Verified by ' +
                                   escapeHtml(
                                       task.by ||
                                       "Current User"
@@ -1160,7 +1160,7 @@
 
                         const statusText =
                             task.completed
-                                ? "✓ Verified by " +
+                                ? '<i class="bi bi-patch-check" aria-hidden="true"></i> Verified by ' +
                                   escapeHtml(
                                       task.by ||
                                       "Current User"
@@ -1203,7 +1203,7 @@
             phase2SectionHtml = `
                 <div class="callout success">
                     <strong>
-                        ✓ Phase 2 completed
+                        <i class="bi bi-check-circle" aria-hidden="true"></i> Phase 2 completed
                     </strong>
 
                     All transition and cutover
@@ -1572,7 +1572,7 @@
                             ? `
                                 <div class="fully-unified-callout">
                                     <strong>
-                                        ✓ Fully Unified Vendor
+                                        <i class="bi bi-patch-check-fill" aria-hidden="true"></i> Fully Unified Vendor
                                     </strong>
 
                                     ${escapeHtml(vendor.name)}

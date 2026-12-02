@@ -37,8 +37,42 @@ function getTechnicianPagination() {
     return technicianPagination;
 }
 
-window.Pages["technicians"] = function() {
+// Service coordinators get their own paginated list under the technician roster.
+const COORDINATOR_PAGE_SIZE = 5;
+let coordinatorPageRows = [];
+let coordinatorPagination = null;
+let coordinatorPaginationReady = false;
+let coordinatorPaginationSource = null;
+function getCoordinatorPagination() {
+    if (coordinatorPagination && coordinatorPaginationSource !== Store.coordinators) {
+        // Store reloaded (e.g. a coordinator was just added): show the fresh list.
+        coordinatorPaginationSource = Store.coordinators;
+        coordinatorPaginationReady = false;
+        coordinatorPagination.setData(Store.coordinators);
+        coordinatorPaginationReady = true;
+    }
+    if (!coordinatorPagination) {
+        coordinatorPaginationSource = Store.coordinators;
+        coordinatorPagination = App.createPagination(
+            Store.coordinators,
+            COORDINATOR_PAGE_SIZE,
+            paginatedData => {
+                coordinatorPageRows = paginatedData;
+                if (coordinatorPaginationReady && location.hash.replace(/^#/, "") === "technicians") {
+                    Router.loadCurrentPage();
+                }
+            },
+            "coordinators"
+        );
+        coordinatorPagination.update();
+        coordinatorPaginationReady = true;
+    }
+    return coordinatorPagination;
+}
 
+window.Pages["technicians"] = function() {
+    const canViewCoordinatorRoster = ["superadmin", "vendoradmin"].includes(Auth.getCurrentUser()?.roleKey);
+    if (canViewCoordinatorRoster) getCoordinatorPagination();
     getTechnicianPagination();
     const rows = technicianPageRows.map(t => [
         `<b>${t.name}</b>`,
@@ -64,7 +98,7 @@ window.Pages["technicians"] = function() {
                     ${[...new Set(Store.technicians.map(t => t.vendorName).filter(Boolean))].sort().map(name => `<option value="${name}">${name}</option>`).join("")}
                 </select>
                 <button class="btn primary" onclick="openCreateTechnicianModal()">+ Add Technician / Worker</button>
-                <button class="btn" onclick="openCreateCoordinatorModal()">+ Add Service Coordinator</button>
+                ${canCreateCoordinator() ? `<button class="btn" onclick="openCreateCoordinatorModal()">+ Add Service Coordinator</button>` : ""}
             </div>
 
             <div class="card-title">
@@ -102,14 +136,16 @@ window.Pages["technicians"] = function() {
                     Directly assignable through Service Coordinator dispatch desk
                 </small>
             </div>
-            <div style="margin-top:20px;">
+            ${canViewCoordinatorRoster ? `<div style="margin-top:20px;">
                 <div class="card-title">
                     <div><h3>Service Coordinators</h3><p>Dispatch and coordination staff assigned to each vendor.</p></div>
                 </div>
-                ${UI.table(["Coordinator", "Email", "Vendor", "Phone", "Status"], Store.coordinators.map(c => [
+                ${UI.table(["Coordinator", "Email", "Vendor", "Phone", "Status"], coordinatorPageRows.map(c => [
                     `<b>${c.name}</b>`, c.email, c.vendorName, c.phone, UI.badge(c.status)
                 ]))}
-            </div>
+                ${Store.coordinators.length === 0 ? `<p style="color:#64748b;margin-top:10px">No service coordinators yet.</p>` : ""}
+                ${UI.pagination(coordinatorPagination.getPageInfo(), "coordinators")}
+            </div>` : ""}
         </article>
     `;
 };
@@ -129,7 +165,7 @@ async function openTechnicianDetail(technicianId) {
             <div class="modal">
                 <div class="modal-header">
                     <h2>${esc(tech.name)}</h2>
-                    <button class="close-btn" onclick="closeModal()">✕</button>
+                    <button class="close-btn" onclick="closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                 </div>
                 <div class="modal-body">${body}</div>
                 <div class="modal-footer"><button class="btn" onclick="closeModal()">Close</button></div>
@@ -184,6 +220,68 @@ function closeModal() {
 
 //    Create Technician Modal
 
+const escapeVendorName = name => String(name ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let technicianFormValidator = null;
+
+function staffNameError(label, value) {
+    if (!value) return `${label} is required.`;
+    if (value.length < 2 || value.length > 75) return `${label} must be between 2 and 75 characters.`;
+    if (!/^[\p{L}][\p{L} .'-]*$/u.test(value))
+        return `${label} can contain letters, spaces, apostrophes, hyphens, and periods only.`;
+    return "";
+}
+
+function staffEmailError(value) {
+    return value && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+        ? "" : "Enter a valid email address.";
+}
+
+function staffPasswordError(value) {
+    return value.length >= 8 && /\p{Lu}/u.test(value) && /\p{Ll}/u.test(value) &&
+        /\p{Nd}/u.test(value) && /[^\p{L}\p{N}]/u.test(value)
+        ? "" : "Password must be at least 8 characters and include uppercase, lowercase, digit, and special character.";
+}
+
+function filterInputCharacters(id, allowedCharacters) {
+    const input = document.getElementById(id);
+    input.addEventListener("input", () => {
+        const previousValue = input.value;
+        const caret = input.selectionStart;
+        const nextValue = previousValue.replace(allowedCharacters, "");
+        if (nextValue === previousValue) return;
+
+        const removedBeforeCaret = previousValue.slice(0, caret).length -
+            previousValue.slice(0, caret).replace(allowedCharacters, "").length;
+        input.value = nextValue;
+        input.setSelectionRange(caret - removedBeforeCaret, caret - removedBeforeCaret);
+    }, true);
+}
+
+// Vendor Admins and Service Coordinators can only add staff to their own vendor, so the vendor is fixed for them.
+// Returns that vendor, or null when the user may choose (Super Admin, or staff not linked to a vendor).
+function ownVendor() {
+    const user = Auth.getCurrentUser();
+    if (!user || !["vendoradmin", "coordinator"].includes(user.roleKey) || !user.vendorDbId) return null;
+    return Store.vendors.find(v => v.dbId === user.vendorDbId)
+        || { id: user.vendorId, dbId: user.vendorDbId, name: user.vendorName || "Your vendor" };
+}
+
+function vendorFieldHtml(selectId) {
+    const vendor = ownVendor();
+    if (vendor) {
+        return `<div class="form-group"><label>Vendor</label><p>${escapeVendorName(vendor.name)}</p></div>`;
+    }
+    return `<div class="form-group"><label>Vendor *</label><select id="${selectId}" required>
+            <option value="">Select Vendor</option>
+            ${Store.vendors.map(v => `<option value="${escapeVendorName(v.id)}">${escapeVendorName(v.name)}</option>`).join("")}
+        </select></div>`;
+}
+
+// The vendor id to submit: the user's own vendor when fixed, otherwise the selected option.
+function selectedVendorId(selectId) {
+    return ownVendor()?.id || document.getElementById(selectId)?.value || "";
+}
+
 function openCreateTechnicianModal() {
 
     const modal = document.getElementById("modalContainer");
@@ -201,66 +299,74 @@ function openCreateTechnicianModal() {
                     <button
                         class="close-btn"
                         onclick="closeModal()">
-                        ✕
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
                     </button>
                 </div>
 
                 <div class="modal-body">
 
-                    <form id="techForm" onsubmit="saveTechnician(event)">
+                    <form id="techForm" novalidate onsubmit="saveTechnician(event)">
                     <div class="form-grid">
 
                         <div class="form-group">
-                            <label>Full Name *</label>
+                            <label for="techFirstName">First Name *</label>
                             <input
-                                id="techName"
+                                id="techFirstName"
                                 type="text"
+                                maxlength="75"
+                                autocomplete="given-name"
                                 required
-                                placeholder="John Smith">
+                                placeholder="John">
                         </div>
 
                         <div class="form-group">
-                            <label>Email Address *</label>
+                            <label for="techLastName">Last Name *</label>
+                            <input
+                                id="techLastName"
+                                type="text"
+                                maxlength="75"
+                                autocomplete="family-name"
+                                required
+                                placeholder="Smith">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="techEmail">Email Address *</label>
                             <input
                                 id="techEmail"
                                 type="email"
                                 required
                                 maxlength="254"
+                                autocomplete="email"
                                 placeholder="john@company.com">
                         </div>
 
                         <div class="form-group">
-                            <label>Phone Number *</label>
+                            <label for="techPhone">Phone Number *</label>
                             <input
                                 id="techPhone"
                                 type="tel"
                                 inputmode="numeric"
                                 pattern="[0-9]{10}"
+                                maxlength="10"
                                 required
-                                oninput="this.value = this.value.replace(/\\D/g, '').slice(0, 10)"
                                 placeholder="e.g. 9876543210">
                         </div>
 
                         <div class="form-group">
-                            <label>Password *</label>
+                            <label for="techPassword">Password *</label>
                             <input
                                 id="techPassword"
                                 type="password"
-                                minlength="8"
+                                autocomplete="new-password"
                                 required
                                 placeholder="Minimum 8 characters">
                         </div>
 
-                        <div class="form-group">
-                            <label>Vendor *</label>
-                            <select id="techVendor" required>
-                                <option value="">Select Vendor</option>
-                                ${Store.vendors.map(v => `<option>${v.name.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</option>`).join("")}
-                            </select>
-                        </div>
+                        ${vendorFieldHtml("techVendor")}
 
                         <div class="form-group">
-                            <label>Specialization *</label>
+                            <label for="techSpecialization">Specialization *</label>
                             <select id="techSpecialization" required>
                                 <option value="">Select Specialization</option>
                                 <option>HVAC / Chillers</option>
@@ -286,6 +392,7 @@ function openCreateTechnicianModal() {
 
                     <button
                         class="btn primary"
+                        id="techSubmitButton"
                         type="submit"
                         form="techForm">
                         Create Technician
@@ -299,44 +406,107 @@ function openCreateTechnicianModal() {
     `;
 
     modal.style.display = "flex";
+    const fields = {
+        techFirstName: { validate: value => staffNameError("First name", value) },
+        techLastName: { validate: value => staffNameError("Last name", value) },
+        techEmail: { validate: staffEmailError },
+        techPhone: {
+            validate: value => /^[6-9][0-9]{9}$/.test(value)
+                ? "" : "Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9."
+        },
+        techPassword: {
+            read: () => document.getElementById("techPassword")?.value || "",
+            validate: staffPasswordError
+        },
+        techSpecialization: {
+            validate: value => value ? "" : "Select a specialization."
+        }
+    };
+    if (!ownVendor()) {
+        fields.techVendor = {
+            validate: value => value ? "" : "Select an active vendor."
+        };
+    }
+    filterInputCharacters("techFirstName", /[^\p{L} .'-]/gu);
+    filterInputCharacters("techLastName", /[^\p{L} .'-]/gu);
+    filterInputCharacters("techPhone", /[^0-9]/g);
+    technicianFormValidator = FormValidator.attach(fields, document.getElementById("techSubmitButton"));
+}
+
+// Only Super Admins and Vendor Admins may create Service Coordinators (enforced server-side too).
+let coordinatorFormValidator = null;
+
+function canCreateCoordinator() {
+    return ["superadmin", "vendoradmin"].includes(Auth.getCurrentUser()?.roleKey);
 }
 
 function openCreateCoordinatorModal() {
+    if (!canCreateCoordinator()) {
+        App.showToast("You do not have permission to add service coordinators.", "error");
+        return;
+    }
     const modal = document.getElementById("modalContainer");
     if (!modal) return;
     modal.innerHTML = `
         <div class="modal-overlay"><div class="modal">
-            <div class="modal-header"><h2>Add Service Coordinator</h2><button class="close-btn" onclick="closeModal()">✕</button></div>
+            <div class="modal-header"><h2>Add Service Coordinator</h2><button class="close-btn" onclick="closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div>
             <div class="modal-body">
-                <form id="coordinatorForm" onsubmit="saveCoordinator(event)">
+                <form id="coordinatorForm" novalidate onsubmit="saveCoordinator(event)">
                     <div class="form-grid">
-                        <div class="form-group"><label>Full Name *</label><input id="coordinatorName" required></div>
-                        <div class="form-group"><label>Work Email *</label><input id="coordinatorEmail" type="email" required></div>
-                        <div class="form-group"><label>Desk Phone</label><input id="coordinatorPhone" type="tel"></div>
-                        <div class="form-group"><label>Initial Password *</label><input id="coordinatorPassword" type="password" minlength="8" required></div>
-                        <div class="form-group"><label>Vendor *</label><select id="coordinatorVendor" required>
-                            <option value="">Select Vendor</option>
-                            ${Store.vendors.map(v => `<option value="${v.id}">${v.name.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</option>`).join("")}
-                        </select></div>
+                        <div class="form-group"><label for="coordinatorFirstName">First Name *</label><input id="coordinatorFirstName" type="text" maxlength="75" autocomplete="given-name" required></div>
+                        <div class="form-group"><label for="coordinatorLastName">Last Name *</label><input id="coordinatorLastName" type="text" maxlength="75" autocomplete="family-name" required></div>
+                        <div class="form-group"><label for="coordinatorEmail">Work Email *</label><input id="coordinatorEmail" type="email" maxlength="254" autocomplete="email" required></div>
+                        <div class="form-group"><label for="coordinatorPhone">Desk Phone</label><input id="coordinatorPhone" type="tel" autocomplete="tel"></div>
+                        <div class="form-group">
+                            <label for="coordinatorPassword">Initial Password *</label>
+                            <input id="coordinatorPassword" type="password" autocomplete="new-password" required>
+                        </div>
+                        ${vendorFieldHtml("coordinatorVendor")}
                     </div>
                 </form>
             </div>
-            <div class="modal-footer"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" type="submit" form="coordinatorForm">Create Coordinator</button></div>
+            <div class="modal-footer"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="coordinatorSubmitButton" type="submit" form="coordinatorForm">Create Coordinator</button></div>
         </div></div>`;
     modal.style.display = "flex";
+
+    const fields = {
+        coordinatorFirstName: { validate: value => staffNameError("First name", value) },
+        coordinatorLastName: { validate: value => staffNameError("Last name", value) },
+        coordinatorEmail: { validate: staffEmailError },
+        coordinatorPhone: {
+            validate: value => !value || /^\+?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}$/.test(value)
+                ? "" : "Enter a 10-digit phone number, for example 555-123-4567 or (555) 123-4567."
+        },
+        coordinatorPassword: {
+            read: () => document.getElementById("coordinatorPassword")?.value || "",
+            validate: staffPasswordError
+        }
+    };
+    if (!ownVendor()) {
+        fields.coordinatorVendor = {
+            validate: value => value ? "" : "Select an active vendor."
+        };
+    }
+
+    filterInputCharacters("coordinatorFirstName", /[^\p{L} .'-]/gu);
+    filterInputCharacters("coordinatorLastName", /[^\p{L} .'-]/gu);
+    filterInputCharacters("coordinatorPhone", /[^0-9+(). -]/g);
+    coordinatorFormValidator = FormValidator.attach(fields, document.getElementById("coordinatorSubmitButton"));
 }
 
 async function saveCoordinator(event) {
     event?.preventDefault();
-    const form = document.getElementById("coordinatorForm");
-    if (!form?.reportValidity()) return;
+    if (!coordinatorFormValidator?.check()) return;
+    const values = coordinatorFormValidator.values();
     try {
         await Store.createCoordinator({
-            name: document.getElementById("coordinatorName").value.trim(),
-            email: document.getElementById("coordinatorEmail").value.trim(),
-            phone: document.getElementById("coordinatorPhone").value.trim(),
-            password: document.getElementById("coordinatorPassword").value,
-            vendorId: document.getElementById("coordinatorVendor").value
+            firstName: values.coordinatorFirstName,
+            lastName: values.coordinatorLastName,
+            email: values.coordinatorEmail,
+            phone: values.coordinatorPhone,
+            password: values.coordinatorPassword,
+            vendorId: selectedVendorId("coordinatorVendor"),
+            vendorDbId: ownVendor()?.dbId
         });
         App.showToast("Service coordinator created successfully.", "success");
         closeModal();
@@ -349,60 +519,22 @@ async function saveCoordinator(event) {
 //   Save Technician
 
 async function saveTechnician(event) {
-    if (event) event.preventDefault();
-
-    const form = document.getElementById("techForm");
-    if (!form || !form.reportValidity()) return;
-
-    const nameInput = document.getElementById("techName");
-    const emailInput = document.getElementById("techEmail");
-    const phoneInput = document.getElementById("techPhone");
-    const passwordInput = document.getElementById("techPassword");
-    const vendorInput = document.getElementById("techVendor");
-    const specializationInput = document.getElementById("techSpecialization");
-    const name = nameInput.value.trim();
-    const email = emailInput.value.trim();
-    const phone = phoneInput.value.trim();
-
-    if (!name) {
-        App.showToast("Enter the technician's full name.", "error");
-        nameInput.focus();
-        return;
-    }
-
-    if (!emailInput.validity.valid) {
-        App.showToast("Enter a valid email address.", "error");
-        emailInput.focus();
-        return;
-    }
-
-    if (!/^\d{10}$/.test(phone)) {
-        App.showToast("Enter a valid 10-digit mobile number.", "error");
-        phoneInput.focus();
-        return;
-    }
-
-    if (passwordInput.value.length < 8) {
-        App.showToast("Password must be at least 8 characters.", "error");
-        passwordInput.focus();
-        return;
-    }
-
-    if (!vendorInput.value) {
-        App.showToast("Select a vendor.", "error");
-        vendorInput.focus();
-        return;
-    }
-
-    if (!specializationInput.value) {
-        App.showToast("Select a specialization.", "error");
-        specializationInput.focus();
-        return;
-    }
+    event?.preventDefault();
+    if (!technicianFormValidator?.check()) return;
+    const values = technicianFormValidator.values();
+    const vendorId = selectedVendorId("techVendor");
 
     try {
-        await Store.createTechnician({ name, email, phone, password: passwordInput.value,
-            vendorName: vendorInput.value, specialization: specializationInput.value });
+        await Store.createTechnician({
+            firstName: values.techFirstName,
+            lastName: values.techLastName,
+            email: values.techEmail,
+            phone: values.techPhone,
+            password: values.techPassword,
+            vendorId,
+            vendorDbId: ownVendor()?.dbId,
+            specialization: values.techSpecialization
+        });
     } catch (error) {
         App.showToast(error.message || "Could not create technician.", "error");
         return;

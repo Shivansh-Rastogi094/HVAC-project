@@ -9,10 +9,10 @@ window.Pages["dashboard"] = function() {
     const customers = uniqueById(Store.customers);
 
     const kpiItems = [
-        ["Vendors", vendors.length, "Across the platform", "▤"],
-        ["Customers", customers.length, "Canonical customer records", "♧"],
-        ["Locations", uniqueById(Store.locations).length, "Registered customer sites", "⌖"],
-        ["Assets", Store.assets.length, "Tracked HVAC equipment", "▣"]
+        ["Vendors", vendors.length, "Across the platform", '<i class="bi bi-ticket-detailed" aria-hidden="true"></i>'],
+        ["Customers", customers.length, "Canonical customer records", '<i class="bi bi-people" aria-hidden="true"></i>'],
+        ["Locations", uniqueById(Store.locations).length, "Registered customer sites", '<i class="bi bi-geo-alt" aria-hidden="true"></i>'],
+        ["Assets", Store.assets.length, "Tracked HVAC equipment", '<i class="bi bi-cpu" aria-hidden="true"></i>']
     ];
 
     const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];
@@ -42,27 +42,17 @@ window.Pages["dashboard"] = function() {
         }
     );
 
-    const recentActivity = Store.auditLogs.slice(0, 4).map(log => {
-        const outcomeClass = log.outcome === "Success"
-            ? "badge-success"
-            : log.outcome === "Warning" ? "badge-warning" : "badge-default";
-        return [
-            `<b>${log.action}</b><br><small>${log.entity}</small>`,
-            log.actor,
-            log.time,
-            `<span class="badge ${outcomeClass}">${log.outcome}</span>`
-        ];
-    });
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const missingSerials = Store.assets.filter(a => !a.serial).length;
     const pendingDuplicates = Store.duplicateCandidates.filter(d => d.status === "Pending Review").length;
     const unclaimed = Store.tickets.filter(t => t.status !== "Closed" && !t.ownerCoordinatorId).length;
     const breaches = Store.tickets.filter(t => t.slaState === "Breached" && !["Resolved", "Closed"].includes(t.status)).length;
+    // Each item opens the page where it can be acted on (with the matching filter applied where one exists).
     const qualitySummary = [
-        ["Missing Serial Numbers", `${plural(missingSerials, "asset")} without a serial number`, missingSerials ? "amber" : "green"],
-        ["Duplicate Candidates", `${pendingDuplicates} awaiting review`, pendingDuplicates ? "blue" : "green"],
-        ["Unclaimed Tickets", `${plural(unclaimed, "open ticket")} with no coordinator`, unclaimed ? "amber" : "green"],
-        ["Active SLA Breaches", `${plural(breaches, "open ticket")} past the resolution deadline`, breaches ? "red" : "green"]
+        ["Missing Serial Numbers", `${plural(missingSerials, "asset")} without a serial number`, missingSerials ? "amber" : "green", "App.openQualityItem('assets')"],
+        ["Duplicate Candidates", `${pendingDuplicates} awaiting review`, pendingDuplicates ? "blue" : "green", "App.openQualityItem('duplicates')"],
+        ["Unclaimed Tickets", `${plural(unclaimed, "open ticket")} with no coordinator`, unclaimed ? "amber" : "green", "App.openQualityItem('tickets', { search: 'Unclaimed' })"],
+        ["Active SLA Breaches", `${plural(breaches, "open ticket")} past the resolution deadline`, breaches ? "red" : "green", "App.openQualityItem('tickets', { filters: { ticketSlaFilter: 'Breached' } })"]
     ];
 
     const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -106,17 +96,6 @@ window.Pages["dashboard"] = function() {
             </article>
         </div>
 
-        <article class="card dashboard-activity">
-            <div class="card-title">
-                <div>
-                    <h3>Recent activity</h3>
-                    <p>Latest recorded changes across the platform.</p>
-                </div>
-                <a href="#audit">Audit log</a>
-            </div>
-            ${UI.table(["Activity", "Performed by", "Time", "Result"], recentActivity)}
-        </article>
-
         <div class="grid two-col dashboard-panels" style="margin-top: 20px;">
             <article class="card">
                 <div class="card-title">
@@ -124,17 +103,19 @@ window.Pages["dashboard"] = function() {
                         <h3>Data quality & operations</h3>
                         <p>Items requiring platform-wide review.</p>
                     </div>
-                    <a href="#" onclick="App.navigate('duplicates'); return false;">Review queue</a>
                 </div>
                 <div class="list">
                     ${qualitySummary.map(q => `
-                        <div class="list-row">
+                        <button type="button" class="list-row list-row-link" onclick="${q[3]}" aria-label="Open ${q[0]}">
                             <div>
                                 <b>${q[0]}</b>
                                 <small>${q[1]}</small>
                             </div>
-                            ${UI.badge(q[2] === "red" ? "Critical" : q[2] === "amber" ? "Attention" : q[2] === "blue" ? "Pending" : "Clear")}
-                        </div>
+                            <span class="list-row-end">
+                                ${UI.badge(q[2] === "red" ? "Critical" : q[2] === "amber" ? "Attention" : q[2] === "blue" ? "Pending" : "Clear")}
+                                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                            </span>
+                        </button>
                     `).join("")}
                 </div>
             </article>

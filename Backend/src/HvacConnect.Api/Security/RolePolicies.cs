@@ -2,22 +2,27 @@ using System.Security.Claims;
 using HvacConnect.Core.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 
+namespace HvacConnect.Api.Security;
+
 /// <summary>
 /// Named authorization policies built on the access token's "role" claim, plus helpers for vendor scoping.
-/// Endpoints that already resolve the actor and check its role inline keep those checks; these policies cover
-/// the endpoints that previously had no role check at all.
+/// Services that resolve the acting user still apply their own finer-grained role checks.
 /// </summary>
-internal static class RolePolicies
+public static class RolePolicies
 {
     /// <summary>Platform administration: vendor lifecycle, audit, global dashboard.</summary>
     public const string SuperAdmin = nameof(SuperAdmin);
     /// <summary>Data onboarding (imports, duplicate review, onboarding checklist): Super Admins, and Vendor Admins for their own vendor.</summary>
     public const string DataOnboarding = nameof(DataOnboarding);
+    /// <summary>Staff account management (creating Service Coordinators): Super Admins, and Vendor Admins for their own vendor.</summary>
+    public const string StaffManagement = nameof(StaffManagement);
 
     public static void Register(AuthorizationOptions options)
     {
         options.AddPolicy(SuperAdmin, p => p.RequireAuthenticatedUser().RequireRole(nameof(UserRole.SuperAdmin)));
         options.AddPolicy(DataOnboarding, p => p.RequireAuthenticatedUser()
+            .RequireRole(nameof(UserRole.SuperAdmin), nameof(UserRole.VendorAdmin)));
+        options.AddPolicy(StaffManagement, p => p.RequireAuthenticatedUser()
             .RequireRole(nameof(UserRole.SuperAdmin), nameof(UserRole.VendorAdmin)));
     }
 
