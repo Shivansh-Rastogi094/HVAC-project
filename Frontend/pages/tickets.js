@@ -41,6 +41,7 @@ function getTicketPagination() {
                     ticket.slaState,
                     ticket.status,
                     ticket.technicianName,
+                    ticket.status !== "Closed" && !ticket.ownerCoordinatorId ? "Unclaimed" : ticket.ownerCoordinatorName,
                 ].join(" "),
                 filters: {
                     6: ticket => ticket.status,
@@ -59,7 +60,7 @@ window.Pages["tickets"] = function () {
     const showManageAction = user && user.roleKey !== "enduser";
     const showReopenAction = user?.roleKey === "enduser";
     const isEndUser = user?.roleKey === "enduser";
-    const canRaise = user && user.roleKey !== "technician";
+    const canRaise = user && !["technician", "vendoradmin"].includes(user.roleKey);
     getTicketPagination();
     const rows = ticketPageRows.map(t => [
         `<a href="#" onclick="App.openTicketDetail('${t.id}'); return false;"><b>${t.id}</b></a>${t.ownerCoordinatorName ? `<br><small style="color:#64748b">Owner: ${t.ownerCoordinatorName}</small>` : t.status !== "Closed" ? `<br><small style="color:#b45309">Unclaimed</small>` : ""}`,
@@ -70,12 +71,16 @@ window.Pages["tickets"] = function () {
         UI.badge(t.slaState),
         UI.badge(t.status),
         `<b>${t.technicianName}</b>`,
-        `<button class="btn small primary" onclick="App.openTicketDetail('${t.id}')">Open</button>` +
+        `<div class="row-actions">` +
+        `<button type="button" class="btn small primary" onclick="App.openTicketDetail('${t.id}')"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i><span>Open</span></button>` +
         (showManageAction
-            ? ` <button class="btn small" onclick="openManageTicketModal('${t.id}')">Manage</button>`
+            ? `<button type="button" class="btn small" onclick="openManageTicketModal('${t.id}')"
+                ${["Resolved", "Closed"].includes(t.status) ? `disabled aria-disabled="true" title="Resolved or closed tickets cannot be managed."` : ""}>
+                <i class="bi bi-sliders" aria-hidden="true"></i><span>Manage</span></button>`
             : showReopenAction && t.status === "Closed"
-                ? ` <button class="btn small" onclick="reopenTicketFromRow('${t.dbId}')">Reopen</button>`
-            : "")
+                ? `<button type="button" class="btn small" onclick="reopenTicketFromRow('${t.dbId}')"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>Reopen</span></button>`
+            : "") +
+        `</div>`
     ]);
 
     return `
@@ -184,6 +189,10 @@ function openManageTicketModal(ticketId) {
 
 
     if (!modal || !ticket) return;
+    if (["Resolved", "Closed"].includes(ticket.status)) {
+        App.showToast("Resolved or closed tickets cannot be managed.", "error");
+        return;
+    }
 
 
     modal.innerHTML = `
@@ -204,7 +213,7 @@ function openManageTicketModal(ticketId) {
                     <button
                         class="close-btn"
                         onclick="closeModal()">
-                        ✕
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
                     </button>
 
 
@@ -240,20 +249,6 @@ function openManageTicketModal(ticketId) {
                                 <option ${ticket.slaState === "Breached" ? "selected" : ""}>Breached</option>
                             </select>
                         </div>
-
-
-                        <div class="form-group">
-                            <label>Ticket Status</label>
-
-
-                            <select id="ticketStatus">
-                                ${["Open", "Assigned"].includes(ticket.status) ? `<option selected>${ticket.status}</option>` : ""}
-                                <option ${ticket.status === "In Progress" ? "selected" : ""}>In Progress</option>
-                                <option ${ticket.status === "Resolved" ? "selected" : ""}>Resolved</option>
-                                <option ${ticket.status === "Closed" ? "selected" : ""}>Closed</option>
-                            </select>
-                        </div>
-
 
                     </div>
 
@@ -313,8 +308,7 @@ async function saveTicketChanges(ticketId) {
     try {
         await Store.updateTicketRecord(ticketId, {
             priority: document.getElementById("priority").value,
-            slaState: document.getElementById("slaState").value,
-            status: document.getElementById("ticketStatus").value
+            slaState: document.getElementById("slaState").value
         });
     } catch (error) {
         App.showToast(error.message || "Could not update ticket.", "error");

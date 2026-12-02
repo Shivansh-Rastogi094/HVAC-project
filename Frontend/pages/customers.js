@@ -5,8 +5,17 @@ window.Pages = window.Pages || {};
 let customerPageRows = [];
 let customerPagination = null;
 let customerPaginationReady = false;
+let customerPaginationSource = null;
 function getCustomerPagination() {
+    if (customerPagination && customerPaginationSource !== Store.customers) {
+        // Store reloaded from the API since the list was built: show the fresh data.
+        customerPaginationSource = Store.customers;
+        customerPaginationReady = false;
+        customerPagination.setData(Store.customers);
+        customerPaginationReady = true;
+    }
     if (!customerPagination) {
+        customerPaginationSource = Store.customers;
         customerPagination = App.createPagination(
             Store.customers,
             4,

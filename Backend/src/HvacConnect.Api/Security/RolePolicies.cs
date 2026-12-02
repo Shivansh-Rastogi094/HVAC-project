@@ -2,12 +2,13 @@ using System.Security.Claims;
 using HvacConnect.Core.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 
+namespace HvacConnect.Api.Security;
+
 /// <summary>
 /// Named authorization policies built on the access token's "role" claim, plus helpers for vendor scoping.
-/// Endpoints that already resolve the actor and check its role inline keep those checks; these policies cover
-/// the endpoints that previously had no role check at all.
+/// Services that resolve the acting user still apply their own finer-grained role checks.
 /// </summary>
-internal static class RolePolicies
+public static class RolePolicies
 {
     /// <summary>Platform administration: vendor lifecycle, audit, global dashboard.</summary>
     public const string SuperAdmin = nameof(SuperAdmin);

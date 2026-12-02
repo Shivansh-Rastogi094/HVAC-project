@@ -98,28 +98,28 @@ function showImportMessage(message, type) {
             background: "#fef2f2",
             border: "#fecaca",
             color: "#991b1b",
-            icon: "!",
+            icon: '<i class="bi bi-exclamation-lg" aria-hidden="true"></i>',
             title: "Unable to continue"
         },
         success: {
             background: "#f0fdf4",
             border: "#bbf7d0",
             color: "#166534",
-            icon: "✓",
+            icon: '<i class="bi bi-check-lg" aria-hidden="true"></i>',
             title: "Success"
         },
         warning: {
             background: "#fffbeb",
             border: "#fde68a",
             color: "#92400e",
-            icon: "!",
+            icon: '<i class="bi bi-exclamation-lg" aria-hidden="true"></i>',
             title: "Attention required"
         },
         info: {
             background: "#eff6ff",
             border: "#bfdbfe",
             color: "#1e40af",
-            icon: "i",
+            icon: '<i class="bi bi-info-lg" aria-hidden="true"></i>',
             title: "Information"
         }
     };

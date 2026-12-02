@@ -29,12 +29,13 @@ const Store = {
         // Only request what the API authorizes for this role; a 403 would otherwise fail the whole load.
         const role = currentUser?.roleKey;
         const canViewStaff = ["superadmin", "vendoradmin", "coordinator"].includes(role);
+        const canViewCoordinators = ["superadmin", "vendoradmin"].includes(role);
         const canManageData = ["superadmin", "vendoradmin"].includes(role);
         const isSuperAdmin = role === "superadmin";
         const none = () => Promise.resolve([]);
         const [vendors, customers, brandAccounts, locations, assets, technicians, coordinators, tickets, comments, imports, duplicates, audit, onboarding] = await Promise.all([
             HvacApi.vendors(), HvacApi.customers(actingUserId), HvacApi.brandAccounts(actingUserId), HvacApi.locations(actingUserId), HvacApi.assets(actingUserId),
-            canViewStaff ? HvacApi.technicians(null, actingUserId) : none(), canViewStaff ? HvacApi.coordinators(null, actingUserId) : none(),
+            canViewStaff ? HvacApi.technicians(null, actingUserId) : none(), canViewCoordinators ? HvacApi.coordinators(null, actingUserId) : none(),
             HvacApi.tickets({ actingUserId }), HvacApi.comments(actingUserId),
             canManageData ? HvacApi.imports() : none(), canManageData ? HvacApi.duplicates() : none(),
             isSuperAdmin ? HvacApi.audit() : none(), canManageData ? HvacApi.onboarding() : none()
@@ -70,7 +71,8 @@ const Store = {
             timezone: s.timeZone || "", operatingHours: s.operatingHours || "Not provided", accessNotes: s.accessInstructions || "No access notes provided.",
             assetCount: 0, status: s.isActive ? "Active" : "Inactive" }));
         const locCodeById = new Map(this.locations.map(s => [s.dbId, s.id]));
-        this.assets = assets.map(a => ({ dbId: a.id, id: a.assetTag, category: ({ RooftopUnit: "Rooftop Unit", WalkInCoolerFreezer: "Walk-in Cooler/Freezer", RefrigerationRack: "Refrigeration Rack" })[a.category] || pretty(a.category),
+        const assetCategoryLabel = category => category ? (({ RooftopUnit: "Rooftop Unit", WalkInCoolerFreezer: "Walk-in Cooler/Freezer", RefrigerationRack: "Refrigeration Rack" })[category] || pretty(category)) : "";
+        this.assets = assets.map(a => ({ dbId: a.id, id: a.assetTag, category: assetCategoryLabel(a.category),
             categoryCode: a.assetTag.split("-")[0], manufacturer: a.manufacturer, model: a.modelNumber || "", serial: a.serialNumber || "",
             siteId: locCodeById.get(a.siteLocationId) || "", locationName: a.locationName, refrigerant: a.refrigerantType || "",
             installDate: a.installDate || "", warrantyEnd: a.warrantyEndDate || "", status: pretty(a.status) }));
@@ -85,12 +87,18 @@ const Store = {
             const tech = techById.get(t.assignedTechnicianId);
             return { dbId: t.id, id: t.ticketNumber, title: t.title, customerId: customerById.get(t.canonicalCustomerId)?.canonicalCode || "",
                 customerName: t.customerName, siteId: t.siteCode, locationName: t.locationName, assetId: t.assetTag,
-                assetName: assetById.get(t.assetEquipmentId)?.manufacturer + " " + (assetById.get(t.assetEquipmentId)?.modelNumber || ""),
+                // Asset details come with the ticket itself, so they show even when the asset list is scoped away from this user.
+                assetName: [t.assetManufacturer ?? assetById.get(t.assetEquipmentId)?.manufacturer, t.assetModel ?? assetById.get(t.assetEquipmentId)?.modelNumber].filter(Boolean).join(" ") || "Not recorded",
+                assetType: assetCategoryLabel(t.assetCategory ?? assetById.get(t.assetEquipmentId)?.category),
+                assetManufacturer: t.assetManufacturer ?? assetById.get(t.assetEquipmentId)?.manufacturer ?? "",
+                assetModel: t.assetModel ?? assetById.get(t.assetEquipmentId)?.modelNumber ?? "",
+                assetSerial: t.assetSerial ?? assetById.get(t.assetEquipmentId)?.serialNumber ?? "",
+                assetRefrigerant: t.assetRefrigerant ?? assetById.get(t.assetEquipmentId)?.refrigerantType ?? "",
                 vendorId: vendorById.get(t.vendorId)?.vendorCode || "", vendorName: t.vendorName || "", priority: pretty(t.priority),
                 slaState: ({ WithinSLA: "Within SLA" })[t.slaState] || pretty(t.slaState), slaDueText: t.targetResolutionAt ? dateText(t.targetResolutionAt) : "",
                 status: ({ InProgress: "In Progress" })[t.status] || pretty(t.status), technicianId: tech?.employeeCode || "", technicianDbId: t.assignedTechnicianId,
                 technicianName: t.technicianName || "Unassigned", raisedBy: t.raisedBy || "", raisedByUserId: t.raisedByUserId,
-                createdAt: dateText(t.createdAt), description: t.description || "", resolutionNotes: t.resolutionNotes || "", targetResolutionAt: t.targetResolutionAt,
+                createdAt: dateText(t.createdAt), createdAtRaw: t.createdAt, description: t.description || "", resolutionNotes: t.resolutionNotes || "", targetResolutionAt: t.targetResolutionAt,
                 vendorDbId: t.vendorId, ownerCoordinatorId: t.ownerCoordinatorId, ownerCoordinatorName: t.ownerCoordinator || "",
                 claimedAt: t.claimedAt ? dateText(t.claimedAt) : "", assignedAt: t.assignedAt ? dateText(t.assignedAt) : "",
                 comments: [] };
@@ -122,8 +130,8 @@ const Store = {
         // Newest first, so a record someone just added appears on the first page.
         this.locations.sort((a, b) => b.dbId - a.dbId);
         this.assets.sort((a, b) => b.dbId - a.dbId);
-        // End users track their own requests, so show their newest ticket first; staff keep the SLA-deadline order.
-        if (currentUser?.roleKey === "enduser") this.tickets.sort((a, b) => b.dbId - a.dbId);
+        // Every queue shows the most recently raised ticket first (creation time, then id as a tie-breaker).
+        this.tickets.sort((a, b) => (new Date(b.createdAtRaw) - new Date(a.createdAtRaw)) || (b.dbId - a.dbId));
         this.apiReady = true;
     },
 
@@ -159,17 +167,15 @@ const Store = {
         // vendorDbId is passed directly when the vendor is fixed to the signed-in user's own vendor.
         const vendorDbId = input.vendorDbId || this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName)?.dbId;
         if (!vendorDbId) throw new Error("Select a registered vendor.");
-        const names = input.name.trim().split(/\s+/, 2);
-        await HvacApi.createTechnician({ firstName: names[0], lastName: names[1] || "", email: input.email,
+        await HvacApi.createTechnician({ firstName: input.firstName, lastName: input.lastName, email: input.email,
             password: input.password, phoneNumber: input.phone, vendorId: vendorDbId, specialisation: input.specialization, actingUserId: Auth.getCurrentUser()?.id });
         await this.loadFromApi();
     },
 
     async createCoordinator(input) {
         const vendorDbId = input.vendorDbId || this.vendors.find(v => v.id === input.vendorId || v.name === input.vendorName)?.dbId;
-        if (!vendorDbId) throw new Error("Select a registered vendor.");
-        const names = input.name.trim().split(/\s+/, 2);
-        await HvacApi.createCoordinator({ firstName: names[0], lastName: names[1] || "", email: input.email,
+        if (!vendorDbId) throw new Error("Select an active vendor.");
+        await HvacApi.createCoordinator({ firstName: input.firstName, lastName: input.lastName, email: input.email,
             password: input.password, phoneNumber: input.phone || null, vendorId: vendorDbId, actingUserId: Auth.getCurrentUser()?.id });
         await this.loadFromApi();
     },
@@ -195,7 +201,7 @@ const Store = {
             "Refrigeration Rack": "RefrigerationRack", "Air Handling Unit": "RooftopUnit" };
         const status = ({ "Maintenance Due": "ServiceReview", "Out Of Service": "Decommissioned", Inactive: "Decommissioned" })[input.status] || input.status;
         const actor = Auth.getCurrentUser();
-        await HvacApi.create("assets", { assetTag: input.id, siteLocationId: site.dbId, category: categories[input.category] || input.category,
+        await HvacApi.create("assets", { siteLocationId: site.dbId, category: categories[input.category] || input.category,
             manufacturer: input.manufacturer, modelNumber: input.model || null, serialNumber: input.serial || null,
             refrigerantType: input.refrigerant || null, installDate: input.installDate || null, warrantyEndDate: input.warrantyEnd || null, status, actingUserId: actor?.id });
         await this.loadFromApi();

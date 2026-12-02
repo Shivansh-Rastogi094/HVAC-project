@@ -10,10 +10,10 @@ window.Pages["coordinator-dashboard"] = function() {
     const breached = Store.tickets.filter(t => t.slaState === "Breached");
 
     const kpiItems = [
-        ["Priority Queue", openTickets.length, "Awaiting dispatch / response", "▤"],
-        ["SLA At Risk", atRisk.length, "Expiring within 2-4 hours", "◷"],
-        ["SLA Breached", breached.length, "Requires immediate escalation", "!"],
-        ["In Field Execution", inProgress.length, "Technicians currently on site", "⚒"]
+        ["Priority Queue", openTickets.length, "Awaiting dispatch / response", '<i class="bi bi-ticket-detailed" aria-hidden="true"></i>'],
+        ["SLA At Risk", atRisk.length, "Expiring within 2-4 hours", '<i class="bi bi-alarm" aria-hidden="true"></i>'],
+        ["SLA Breached", breached.length, "Requires immediate escalation", '<i class="bi bi-exclamation-octagon" aria-hidden="true"></i>'],
+        ["In Field Execution", inProgress.length, "Technicians currently on site", '<i class="bi bi-tools" aria-hidden="true"></i>']
     ];
 
     const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];

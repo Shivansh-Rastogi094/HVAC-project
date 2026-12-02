@@ -12,5 +12,7 @@
     <Compile Include="..\HvacConnect.ConsoleApp\Import\VendorImportPipeline.cs" Link="Import\VendorImportPipeline.cs" />
     <Compile Include="..\HvacConnect.ConsoleApp\VendorOnboardingChecklistService.cs" Link="Onboarding\VendorOnboardingChecklistService.cs" />
   </ItemGroup>
-  <PropertyGroup><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <!-- XML comments feed the Swagger UI descriptions; missing-comment warnings are not useful here. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile><NoWarn>$(NoWarn);1591</NoWarn></PropertyGroup>
 </Project>

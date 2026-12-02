@@ -13,6 +13,13 @@ function escapeLocationHtml(value) {
     })[character]);
 }
 
+function formatLocationTimeZone(timeZone) {
+    if (!timeZone) return "Local time";
+    return new Intl.DateTimeFormat("en-IN", { timeZone, timeZoneName: "short" })
+        .formatToParts(new Date())
+        .find(part => part.type === "timeZoneName")?.value || "Local time";
+}
+
 let locationPageRows = [];
 let locationPagination = null;
 let locationPaginationReady = false;
@@ -110,8 +117,10 @@ window.Pages["locations"] = function() {
                         </div>
                         <div>
                             <div class="site-meta">
-                                <span>⌖ <b>${Number(l.assetCount) || 0}</b> HVAC Units</span>
-                                <span>${escapeLocationHtml((l.timezone || "Local time").split('/')[1] || l.timezone || "Local time")}</span>
+                                <span><i class="bi bi-cpu" aria-hidden="true"></i> <b>${Number(l.assetCount) || 0}</b> HVAC Units</span>
+                                <span title="Time zone: ${escapeLocationHtml(l.timezone || "Not specified")}">
+                                    <i class="bi bi-clock" aria-hidden="true"></i> ${escapeLocationHtml(formatLocationTimeZone(l.timezone))}
+                                </span>
                             </div>
                         </div>
                     </article>
@@ -123,409 +132,168 @@ window.Pages["locations"] = function() {
 };
 
 
+/* ===== Add Location (shared by end users and staff) ===== */
+let locationFormValidator = null;
+
 function openCreateLocationModal() {
     const user = Auth.getCurrentUser();
-
-    if (user && user.roleKey === "enduser") {
-        openEndUserCreateLocationModal(user);
-        return;
-    }
-
-
     const modal = document.getElementById("modalContainer");
+    if (!modal || !user) return;
+    const isEndUser = user.roleKey === "enduser";
+    const esc = escapeLocationHtml;
 
-
-    if (!modal) return;
-
-
-    modal.innerHTML = `
-        <div class="modal-overlay">
-
-
-            <div class="modal large">
-
-
-                <div class="modal-header">
-                    <h2>Add Customer Site / Location</h2>
-
-
-                    <button
-                        class="close-btn"
-                        onclick="closeModal()">
-                        ✕
-                    </button>
-                </div>
-
-
-                <div class="modal-body">
-
-
-                    <div class="form-grid">
-
-
-                        <div class="form-group">
-                            <label>Location Name *</label>
-                            <input id="locationName" type="text">
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>Customer Name *</label>
-                            <select id="customerName">
-                                <option value="">Select Customer</option>
-                                ${Store.customers.map(c => `<option value="${escapeLocationHtml(c.name)}">${escapeLocationHtml(c.name)} (${escapeLocationHtml(c.id)})</option>`).join("")}
-                            </select>
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>Street Address *</label>
-                            <input id="address" type="text">
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>City *</label>
-                            <input id="city" type="text">
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>State *</label>
-                            <input id="state" type="text">
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>Postal Code *</label>
-                            <input id="postalCode" type="text">
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>Assigned Vendor *</label>
-
-
-                            <select id="vendorName">
-                                <option value="">Select Vendor</option>
-                                ${Store.vendors.map(v => `<option>${escapeLocationHtml(v.name)}</option>`).join("")}
-                            </select>
-                        </div>
-
-
-                        <div class="form-group">
-                            <label>Operating Hours</label>
-
-
-                            <input
-                                id="operatingHours"
-                                type="text"
-                                placeholder="08:00 AM - 06:00 PM">
-                        </div>
-
-
-                        <div
-                            class="form-group"
-                            style="grid-column:1 / span 2;">
-
-
-                            <label>Access Notes</label>
-
-
-                            <textarea
-                                id="accessNotes"
-                                rows="4"
-                                style="
-                                    width:100%;
-                                    padding:10px;
-                                    border:1px solid #CBD5E1;
-                                    border-radius:8px;">
-                            </textarea>
-
-
-                        </div>
-
-
-                    </div>
-
-
-                </div>
-
-
-                <div class="modal-footer">
-
-
-                    <button
-                        class="btn"
-                        onclick="closeModal()">
-                        Cancel
-                    </button>
-
-
-                    <button
-                        class="btn primary"
-                        onclick="saveLocation()">
-                        Create Location
-                    </button>
-
-
-                </div>
-
-
-            </div>
-
-
+    const staffFields = isEndUser ? "" : `
+        <div class="form-group">
+            <label for="locCustomer">Customer *</label>
+            <select id="locCustomer">
+                <option value="">Select customer</option>
+                ${Store.customers.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>`).join("")}
+            </select>
         </div>
-    `;
-
-
-    modal.style.display = "flex";
-}
-
-function openEndUserCreateLocationModal(user) {
-    const modal = document.getElementById("modalContainer");
-    if (!modal) {
-        console.error("Location modal container not found.");
-        return;
-    }
+        <div class="form-group">
+            <label for="locVendor">Assigned Vendor *</label>
+            <select id="locVendor">
+                <option value="">Select vendor</option>
+                ${Store.vendors.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("")}
+            </select>
+        </div>`;
 
     modal.innerHTML = `
         <div class="modal-overlay">
             <div class="modal large">
                 <div class="modal-header">
-                    <h2>Add New Location</h2>
-                    <button class="close-btn" onclick="closeModal()">✕</button>
+                    <h2>${isEndUser ? "Add New Location" : "Add Customer Site / Location"}</h2>
+                    <button class="close-btn" type="button" aria-label="Close" onclick="closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                 </div>
                 <div class="modal-body">
-                    <p style="margin-bottom:16px;color:#64748b;">Add a facility to ${escapeLocationHtml(user.workspace || user.name)}.</p>
-                    <div class="form-grid">
+                    ${isEndUser ? `<p style="margin-bottom:16px;color:#64748b;">Add a facility to ${esc(user.workspace || user.name)}. Fields marked * are required.</p>` : ""}
+                    <form id="locationForm" class="form-grid" novalidate onsubmit="return false;">
+                        ${staffFields}
                         <div class="form-group">
-                            <label for="userLocationName">Location Name *</label>
-                            <input id="userLocationName" type="text" maxlength="120" required>
+                            <label for="locName">Location Name *</label>
+                            <input id="locName" type="text" maxlength="100" autocomplete="off" placeholder="e.g. Andheri Distribution Centre">
                         </div>
                         <div class="form-group">
-                            <label for="userLocationAddress">Street Address *</label>
-                            <input id="userLocationAddress" type="text" maxlength="200" required>
+                            <label for="locAddress">Street Address *</label>
+                            <input id="locAddress" type="text" maxlength="200" autocomplete="street-address" placeholder="e.g. Plot 14, MIDC Road, Andheri East">
                         </div>
                         <div class="form-group">
-                            <label for="userLocationCity">City *</label>
-                            <input id="userLocationCity" type="text" maxlength="80" required>
+                            <label for="locState">State / Union Territory *</label>
+                            <select id="locState" autocomplete="address-level1">${IndiaAddress.stateOptions()}</select>
                         </div>
                         <div class="form-group">
-                            <label for="userLocationState">State *</label>
-                            <input id="userLocationState" type="text" minlength="3" maxlength="15" placeholder="e.g. Karnataka" required>
+                            <label for="locPin">PIN Code *</label>
+                            <input id="locPin" type="text" inputmode="numeric" maxlength="6" autocomplete="postal-code" placeholder="6-digit PIN, e.g. 400069">
                         </div>
                         <div class="form-group">
-                            <label for="userLocationPostalCode">Postal Code *</label>
-                            <input id="userLocationPostalCode" type="text" inputmode="numeric" maxlength="15" required>
+                            <label for="locCity">City *</label>
+                            <input id="locCity" type="text" maxlength="75" autocomplete="address-level2" placeholder="e.g. Mumbai">
                         </div>
                         <div class="form-group">
-                            <label for="userLocationContactName">Site Contact Name *</label>
-                            <input id="userLocationContactName" type="text" maxlength="100" required>
+                            <label for="locContactName">Site Contact Name *</label>
+                            <input id="locContactName" type="text" maxlength="100" autocomplete="name" placeholder="e.g. Anil Deshpande">
                         </div>
                         <div class="form-group">
-                            <label for="userLocationContactPhone">Site Contact Phone *</label>
-                            <input id="userLocationContactPhone" type="tel" maxlength="16" placeholder="e.g. 555-123-4567" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="userLocationHours">Operating Hours</label>
-                            <input id="userLocationHours" type="text" maxlength="100" placeholder="e.g. Mon–Fri, 8:00 AM–6:00 PM">
+                            <label for="locContactPhone">Site Contact Mobile *</label>
+                            <input id="locContactPhone" type="tel" maxlength="14" autocomplete="tel" placeholder="10-digit mobile, e.g. 9876543210">
                         </div>
                         <div class="form-group" style="grid-column:1 / -1;">
-                            <label for="userLocationNotes">Access Notes</label>
-                            <textarea id="userLocationNotes" rows="3" maxlength="500"></textarea>
+                            <label>Operating Hours *</label>
+                            ${HoursPicker.render("locHours")}
                         </div>
-                    </div>
+                        <div class="form-group" style="grid-column:1 / -1;">
+                            <label for="locNotes">Access Notes <span style="font-weight:400;color:#94a3b8">(optional)</span></label>
+                            <textarea id="locNotes" rows="3" maxlength="500" placeholder="e.g. Report to security at Gate 2; ladder access to rooftop units"></textarea>
+                        </div>
+                    </form>
                 </div>
                 <div class="modal-footer">
-                    <button class="btn" onclick="closeModal()">Cancel</button>
-                    <button class="btn primary" onclick="saveEndUserLocation()">Add Location</button>
+                    <button class="btn" type="button" onclick="closeModal()">Cancel</button>
+                    <button class="btn primary" type="button" id="locSubmit" disabled onclick="saveLocation()">${isEndUser ? "Add Location" : "Create Location"}</button>
                 </div>
             </div>
-        </div>
-    `;
+        </div>`;
     modal.style.display = "flex";
+
+    const { rules, first } = FormValidator;
+    const text = (label, min, max, pattern, patternMessage) => value => first(
+        rules.required(label, value), () => rules.length(label, value, min, max),
+        () => pattern && !pattern.test(value) ? patternMessage : "");
+
+    const fields = {
+        locName: { validate: text("Location name", 2, 100, /^[A-Za-z0-9][A-Za-z0-9 .,&'()\/#-]*$/, "Location name can contain letters, numbers, spaces and . , & ' ( ) / # -") },
+        locAddress: { validate: text("Street address", 5, 200, /[A-Za-z]/, "Street address must include a street or area name.") },
+        locState: { validate: value => rules.required("State", value) },
+        locPin: {
+            watch: ["locState"],
+            validate: (value, all) => IndiaAddress.validatePin(value, all.locState),
+            async asyncValidate(value, all) {
+                const info = await IndiaAddress.lookupPin(value);
+                if (!info) return "";  // lookup service unreachable: the format and zone checks already passed
+                if (!info.found) return "This PIN code does not exist in India Post records.";
+                if (all.locState && info.state && !IndiaAddress.sameState(info.state, all.locState))
+                    return `PIN ${value} belongs to ${info.state}, not ${all.locState}.`;
+                const city = document.getElementById("locCity");
+                if (city && !city.value.trim() && info.district) { city.value = info.district; locationFormValidator?.revalidate("locCity"); }
+                return "";
+            }
+        },
+        locCity: { validate: text("City", 2, 75, /^[A-Za-z][A-Za-z .'-]*$/, "City can contain only letters, spaces, dots, apostrophes and hyphens.") },
+        locContactName: { validate: value => first(rules.required("Site contact name", value), () => rules.length("Site contact name", value, 2, 100), () => rules.personName("Site contact name", value)) },
+        locContactPhone: { validate: value => first(rules.required("Site contact mobile", value), () => rules.indianMobile(value)) },
+        locHours: { read: () => HoursPicker.toText("locHours"), validate: () => HoursPicker.validate("locHours") },
+        locNotes: { validate: value => value.length > 500 ? "Access notes must be at most 500 characters." : "" }
+    };
+    if (!isEndUser) {
+        fields.locCustomer = { validate: value => rules.required("Customer", value) };
+        fields.locVendor = { validate: value => rules.required("Vendor", value) };
+    }
+    // Digits only in the PIN box.
+    document.getElementById("locPin").addEventListener("input", event => { event.target.value = event.target.value.replace(/\D/g, "").slice(0, 6); });
+    HoursPicker.bind("locHours");
+    locationFormValidator = FormValidator.attach(fields, document.getElementById("locSubmit"));
 }
 
-async function saveEndUserLocation() {
+// End users and staff share the same validated form.
+function openEndUserCreateLocationModal() {
+    openCreateLocationModal();
+}
+
+async function saveLocation() {
     const user = Auth.getCurrentUser();
-    if (!user || user.roleKey !== "enduser") {
-        App.showToast("Only end users can add locations from this page.", "error");
+    if (!locationFormValidator || !locationFormValidator.check()) {
+        App.showToast("Please fix the highlighted fields.", "error");
         return;
     }
-
-    const value = id => document.getElementById(id).value.trim();
-    const name = value("userLocationName");
-    const addressLine = value("userLocationAddress");
-    const city = value("userLocationCity");
-    const state = value("userLocationState");
-    const postalCode = value("userLocationPostalCode");
-    const siteContactName = value("userLocationContactName");
-    const siteContactPhone = value("userLocationContactPhone");
-
-    if (!name || !addressLine || !city || !state || !postalCode || !siteContactName || !siteContactPhone) {
-        App.showToast("Complete all required location fields.", "error");
-        return;
+    const v = locationFormValidator.values();
+    const isEndUser = user?.roleKey === "enduser";
+    let customerId = v.locCustomer;
+    if (isEndUser) {
+        const customer = Store.customers.find(c => c.dbId === user.customerId || c.name === user.workspace ||
+            c.email.toLowerCase() === (user.email || "").toLowerCase());
+        if (!customer) { App.showToast("Your account is not linked to a customer record.", "error"); return; }
+        customerId = customer.id;
     }
-    // These mirror the server rules in POST /api/locations so errors show here instead of after the request.
-    const fail = (id, message) => {
-        App.showToast(message, "error");
-        document.getElementById(id).focus();
-    };
-    if (name.length < 2) return fail("userLocationName", "Location name must be at least 2 characters.");
-    if (addressLine.length < 5) return fail("userLocationAddress", "Street address must be at least 5 characters.");
-    if (city.length < 2) return fail("userLocationCity", "City must be at least 2 characters.");
-    if (state.length < 3 || state.length > 15) return fail("userLocationState", "State must be 3–15 characters.");
-    if (postalCode.length < 4 || postalCode.length > 15 || !/^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$/.test(postalCode))
-        return fail("userLocationPostalCode", "Postal code must be 4–15 letters, digits, spaces or hyphens.");
-    if (siteContactName.length < 2) return fail("userLocationContactName", "Site contact name must be at least 2 characters.");
-    if (!/^\+?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}$/.test(siteContactPhone))
-        return fail("userLocationContactPhone", "Enter a 10-digit phone number, e.g. 555-123-4567 or 9876543210.");
-
-    const customer = Store.customers.find(c =>
-        c.dbId === user.customerId || c.name === user.workspace ||
-        c.primaryContact === user.name ||
-        c.email.toLowerCase() === (user.email || "").toLowerCase());
-    const customerName = customer ? customer.name : (user.workspace || user.name);
+    const button = document.getElementById("locSubmit");
+    if (button) button.disabled = true;
     try {
-        if (!customer) throw new Error("Your account is not linked to a customer record.");
-        await Store.createLocation({ name, customerId: customer.id, addressLine, city, state, postalCode,
-            siteContactName, siteContactPhone, timezone: "America/Los_Angeles", operatingHours: value("userLocationHours"), accessNotes: value("userLocationNotes") });
+        await Store.createLocation({
+            name: v.locName, customerId, vendorId: v.locVendor || null, addressLine: v.locAddress, city: v.locCity,
+            state: v.locState, postalCode: v.locPin, siteContactName: v.locContactName,
+            siteContactPhone: v.locContactPhone.replace(/^(\+91|91|0)[\s-]?/, "").replace(/[\s-]/g, ""),
+            timezone: "Asia/Kolkata", operatingHours: v.locHours, accessNotes: v.locNotes
+        });
     } catch (error) {
         App.showToast(error.message || "Could not add location.", "error");
+        if (button) button.disabled = false;
         return;
     }
     closeModal();
     App.showToast("Location added successfully.", "success");
-    if (!App.refreshPagination("locations", getVisibleLocations(user))) Router.loadCurrentPage();
+    if (!App.refreshPagination("locations", getVisibleLocations())) Router.loadCurrentPage();
 }
 
-
-async function saveLocation() {
-
-
-    const locationName =
-        document.getElementById("locationName").value.trim();
-
-
-    const customerName =
-        document.getElementById("customerName").value.trim();
-
-
-    const address =
-        document.getElementById("address").value.trim();
-
-
-    const city =
-        document.getElementById("city").value.trim();
-
-
-    const state =
-        document.getElementById("state").value.trim();
-
-
-    const postalCode =
-        document.getElementById("postalCode").value.trim();
-
-
-    const vendorName =
-        document.getElementById("vendorName").value;
-
-
-    const operatingHours =
-        document.getElementById("operatingHours").value.trim();
-
-
-    /* ===========================
-       VALIDATIONS
-    =========================== */
-
-
-    if (!locationName) {
-        alert("Location Name is required");
-        return;
-    }
-
-
-    if (locationName.length < 3) {
-        alert("Location Name must be at least 3 characters");
-        return;
-    }
-
-
-    if (!customerName) {
-        alert("Customer Name is required");
-        return;
-    }
-
-
-    if (customerName.length < 3) {
-        alert("Customer Name must be at least 3 characters");
-        return;
-    }
-
-
-    if (!address) {
-        alert("Street Address is required");
-        return;
-    }
-
-
-    if (!city) {
-        alert("City is required");
-        return;
-    }
-
-
-    if (!state) {
-        alert("State is required");
-        return;
-    }
-
-
-    if (!postalCode) {
-        alert("Postal Code is required");
-        return;
-    }
-
-
-    const pinRegex = /^[0-9]{6}$/;
-
-
-    if (!pinRegex.test(postalCode)) {
-        alert("Postal Code must contain exactly 6 digits");
-        return;
-    }
-
-
-    if (!vendorName) {
-        alert("Please select a vendor");
-        return;
-    }
-
-
-    if (
-        operatingHours &&
-        !/^[0-9]{2}:[0-9]{2}/.test(operatingHours)
-    ) {
-        alert(
-            "Operating Hours should be like 08:00 AM - 06:00 PM"
-        );
-        return;
-    }
-
-
-    try {
-        await Store.createLocation({ name: locationName, customerName, addressLine: address, city, state, postalCode,
-            vendorName, operatingHours, accessNotes: document.getElementById("accessNotes").value });
-    } catch (error) {
-        App.showToast(error.message || "Could not create location.", "error");
-        return;
-    }
-    App.showToast("Location created successfully.", "success");
-    closeModal();
-    Router.loadCurrentPage();
-}
+const saveEndUserLocation = saveLocation;
 
 
 function closeModal() {

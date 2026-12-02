@@ -108,7 +108,7 @@ function openCreateVendorModal() {
             <div class="modal">
                 <div class="modal-header">
                     <h2>Register New Vendor</h2>
-                    <button class="close-btn" onclick="App.closeModal()">✕</button>
+                    <button class="close-btn" onclick="App.closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                 </div>
                 <div class="modal-body">
                     <div class="form-grid">
@@ -121,7 +121,7 @@ function openCreateVendorModal() {
                             <input id="vendorRegion" type="text" required maxlength="80">
                         </div>
                         <div class="form-group">
-                            <label for="vendorContact">Primary Contact*</label>
+                            <label for="vendorContact">Primary Contact Person Name*</label>
                             <input id="vendorContact" type="text" maxlength="100">
                         </div>
                         <div class="form-group">
@@ -191,7 +191,7 @@ function openAddVendorAdminModal(vendorCode) {
             <div class="modal">
                 <div class="modal-header">
                     <h2>Add Vendor Admin · ${escapeVendorHtml(vendor.name)}</h2>
-                    <button class="close-btn" onclick="App.closeModal()">✕</button>
+                    <button class="close-btn" onclick="App.closeModal()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                 </div>
                 <div class="modal-body">
                     <div class="form-grid">

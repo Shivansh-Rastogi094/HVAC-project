@@ -7,6 +7,8 @@
     <link rel="stylesheet" href="css/main.css" />
     <link rel="stylesheet" href="css/components.css" />
     <link rel="stylesheet" href="css/design-system.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="css/ux-standards.css" />
 </head>
 <body class="app-view">
     <!-- Everything inside .app so the CSS grid works -->
@@ -15,7 +17,7 @@
         <!-- Top bar -->
         <header class="topbar">
             <div class="topbar-left">
-                <button class="menu-toggle" id="menuToggle">☰</button>
+                <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation"><i class="bi bi-list" aria-hidden="true"></i></button>
                 <a href="#" class="brand">HVAC<span>CONNECT</span></a>
             </div>
             <div class="top-actions">
@@ -28,7 +30,7 @@
                         </div>
                     </div>
                 </div>
-                <button id="logoutBtn" class="btn small">Logout</button>
+                <button id="logoutBtn" class="btn small" type="button"><i class="bi bi-box-arrow-right" aria-hidden="true"></i><span>Logout</span></button>
             </div>
         </header>
 
@@ -47,10 +49,12 @@
     <div id="modalContainer" class="modal-container" style="display:none;"></div>
 
     <!-- Core scripts -->
+    <script src="js/loader.js"></script>
     <script src="js/api.js"></script>
     <script src="js/data.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/ui.js"></script>
+    <script src="js/form-validation.js"></script>
     <script src="js/router.js"></script>
     <!-- Page modules (must load before app.js so window.Pages is populated) -->
     <script src="pages/superadmin-dashboard.js"></script>

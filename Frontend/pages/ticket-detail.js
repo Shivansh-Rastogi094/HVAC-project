@@ -15,6 +15,8 @@ const TicketDetail = (() => {
         const owner = ticket.ownerCoordinatorId;
         const isOwner = owner && owner === user?.id;
         const coordinatorCanEdit = role === "coordinator" && (!owner || isOwner);
+        // Claim-first workflow: a coordinator must own (claim) the ticket before dispatching a technician.
+        const coordinatorCanAssign = role === "coordinator" && isOwner;
         const next = statuses[statuses.indexOf(ticket.status) + 1];
         let nextStatus = null;
         if (!closed && next && next !== "Assigned") {
@@ -25,7 +27,8 @@ const TicketDetail = (() => {
         return {
             canClaim: !closed && !owner && (role === "coordinator" || role === "superadmin"),
             canTakeover: !closed && owner && !isOwner && role === "coordinator",
-            canAssign: !closed && (role === "superadmin" || role === "vendoradmin" || coordinatorCanEdit),
+            canAssign: !closed && (role === "superadmin" || role === "vendoradmin" || coordinatorCanAssign),
+            mustClaimFirst: !closed && !owner && role === "coordinator",
             canReopen: closed && role === "enduser",
             canInternal: role !== "enduser",
             nextStatus
@@ -38,8 +41,19 @@ const TicketDetail = (() => {
         try {
             const techs = await Store.getTechnicianSuggestions(ticketId);
             if (!techs.length) { select.innerHTML = `<option value="">No active technicians available</option>`; return; }
-            select.innerHTML = techs.map((t, i) => `<option value="${t.id}">${i === 0 ? "★ " : ""}${esc(t.firstName)} ${esc(t.lastName)} · ${esc(t.vendorName || "Independent")} · ${esc(t.specialisation || "General")}${t.isSpecialisationMatch ? " (best fit)" : ""} · ${t.activeJobs} active · ${esc(t.availability)}</option>`).join("");
-            document.getElementById("assignTechBtn")?.removeAttribute("disabled");
+            const currentTechId = Store.tickets.find(t => t.id === ticketId)?.technicianDbId;
+            // The technician already on the ticket is listed but cannot be picked again.
+            const options = techs.map((t, i) => {
+                const isCurrent = t.id === currentTechId;
+                return `<option value="${isCurrent ? "" : t.id}" ${isCurrent ? "disabled" : ""}>${i === 0 && !isCurrent ? "★ " : ""}${esc(t.firstName)} ${esc(t.lastName)}${isCurrent ? " (currently assigned)" : ""} · ${esc(t.vendorName || "Independent")} · ${esc(t.specialisation || "General")}${t.isSpecialisationMatch ? " (best fit)" : ""} · ${t.activeJobs} active · ${esc(t.availability)}</option>`;
+            });
+            const selectable = techs.some(t => t.id !== currentTechId);
+            select.innerHTML = (selectable ? `<option value="">Select a technician…</option>` : `<option value="">No other technicians available</option>`) + options.join("");
+            const firstPick = techs.find(t => t.id !== currentTechId);
+            if (firstPick) select.value = String(firstPick.id);
+            const button = document.getElementById("assignTechBtn");
+            const sync = () => button?.toggleAttribute("disabled", !select.value);
+            select.onchange = sync; sync();
         } catch (error) {
             select.innerHTML = `<option value="">${esc(error.message || "Could not load technicians")}</option>`;
         }
@@ -66,6 +80,8 @@ const TicketDetail = (() => {
         assign(id) {
             const techId = document.getElementById("assignTechSelect")?.value;
             if (!techId) { App.showToast("Select a technician to assign.", "error"); return; }
+            const ticket = Store.tickets.find(t => t.id === id);
+            if (ticket && String(ticket.technicianDbId) === String(techId)) { App.showToast("That technician is already assigned to this ticket.", "error"); return; }
             run(() => Store.assignTicket(id, techId), "Technician assigned.");
         },
         advance(id, next) {
@@ -86,7 +102,7 @@ window.Pages["ticket-detail"] = function () {
     const ticket = Store.tickets.find(t => t.id === Store.selectedTicketId);
     if (!ticket) {
         return `<article class="card" style="padding:24px"><h3>Ticket not found</h3>
-            <p>It may not be visible to your role.</p><a href="#" onclick="App.navigate('tickets'); return false;">← Back to Ticket Register</a></article>`;
+            <p>It may not be visible to your role.</p><a href="#" onclick="App.navigate('tickets'); return false;"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to Ticket Register</a></article>`;
     }
     const user = Auth.getCurrentUser();
     const can = TicketDetail.permissions(ticket, user);
@@ -98,7 +114,8 @@ window.Pages["ticket-detail"] = function () {
     const dispatchPanel = (can.canClaim || can.canTakeover || can.canAssign) ? `
         <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; margin-bottom: 16px;">
             <h4 style="font-size: 13px; font-weight: 700; margin-bottom: 12px;">Dispatch</h4>
-            ${can.canClaim ? `<button class="btn primary" onclick="TicketDetail.claim('${esc(ticket.id)}')">Claim Ticket</button>` : ""}
+            ${can.canClaim ? `<button class="btn primary" onclick="TicketDetail.claim('${esc(ticket.id)}')"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i> Claim Ticket</button>` : ""}
+            ${can.mustClaimFirst ? `<p style="font-size:12px;color:#64748b;margin-top:8px"><i class="bi bi-info-circle" aria-hidden="true"></i> Claim this ticket to become its owner, then you can assign a technician.</p>` : ""}
             ${can.canTakeover ? `
                 <div class="field"><label>Take over from ${esc(ticket.ownerCoordinatorName)} (reason required)</label>
                     <input id="takeoverReason" placeholder="e.g. Original coordinator is off shift"></div>
@@ -122,11 +139,11 @@ window.Pages["ticket-detail"] = function () {
 
     return `
         <div style="margin-bottom: 16px;">
-            <a href="#" onclick="App.navigate('tickets'); return false;" style="font-size: 13px; color: var(--text-muted); text-decoration: none;">← Back to Ticket Register</a>
+            <a href="#" onclick="App.navigate('tickets'); return false;" style="font-size: 13px; color: var(--text-muted); text-decoration: none;"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to Ticket Register</a>
         </div>
 
         <div class="stepper" style="margin-bottom: 20px;">
-            ${statuses.map((s, idx) => `<div class="step ${idx < currentIndex ? 'done' : idx === currentIndex ? 'active' : ''}">${idx < currentIndex ? '✓ ' : ''}${idx + 1} · ${s}</div>`).join("")}
+            ${statuses.map((s, idx) => `<div class="step ${idx < currentIndex ? 'done' : idx === currentIndex ? 'active' : ''}">${idx < currentIndex ? '<i class="bi bi-check2" aria-hidden="true"></i> ' : ''}${idx + 1} · ${s}</div>`).join("")}
         </div>
 
         <div class="grid two-col">
@@ -142,7 +159,11 @@ window.Pages["ticket-detail"] = function () {
                 <div class="info-grid">
                     <div class="info-item"><small>Customer</small><strong>${esc(ticket.customerName)}</strong></div>
                     <div class="info-item"><small>Location</small><strong>${esc(ticket.locationName)}</strong></div>
-                    <div class="info-item"><small>Equipment</small><strong>${esc(ticket.assetId)} · ${esc(ticket.assetName)}</strong></div>
+                    <div class="info-item"><small>Asset Tag</small><strong>${esc(ticket.assetId) || "—"}</strong></div>
+                    <div class="info-item"><small>Asset Type</small><strong>${esc(ticket.assetType) || "Not recorded"}</strong></div>
+                    <div class="info-item"><small>Manufacturer / Model</small><strong>${esc(ticket.assetName)}</strong></div>
+                    <div class="info-item"><small>Serial Number</small><strong>${esc(ticket.assetSerial) || "Not recorded"}</strong></div>
+                    ${ticket.assetRefrigerant ? `<div class="info-item"><small>Refrigerant</small><strong>${esc(ticket.assetRefrigerant)}</strong></div>` : ""}
                     <div class="info-item"><small>Owner / Dispatcher</small><strong>${ticket.ownerCoordinatorName ? `${esc(ticket.ownerCoordinatorName)}<br><small>claimed ${esc(ticket.claimedAt)}</small>` : "Unclaimed"}</strong></div>
                     <div class="info-item"><small>Assigned Technician</small><strong>${esc(ticket.technicianName)}</strong></div>
                     <div class="info-item"><small>Resolution Due</small><strong style="color: ${ticket.slaState === 'Breached' ? '#ef4444' : ticket.slaState === 'At Risk' ? '#f59e0b' : '#15803d'}">${esc(ticket.slaDueText)}</strong></div>

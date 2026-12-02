@@ -29,10 +29,10 @@ window.Pages["vendor-dashboard"] = function() {
     const completed = vendorTickets.filter(ticket => ticket.status === "Resolved" || ticket.status === "Closed");
 
     const kpiItems = [
-        ["Active Tickets", openTickets.length, `Under ${vendorName}`, "▤"],
-        ["SLA Breaches", breached.length, "Immediate dispatch required", "!"],
-        ["Tickets At Risk", atRisk.length, "Due within 2-4 hours", "◷"],
-        ["Resolved / Closed", completed.length, "Current service history", "✓"]
+        ["Active Tickets", openTickets.length, `Under ${vendorName}`, '<i class="bi bi-ticket-detailed" aria-hidden="true"></i>'],
+        ["SLA Breaches", breached.length, "Immediate dispatch required", '<i class="bi bi-exclamation-octagon" aria-hidden="true"></i>'],
+        ["Tickets At Risk", atRisk.length, "Due within 2-4 hours", '<i class="bi bi-alarm" aria-hidden="true"></i>'],
+        ["Resolved / Closed", completed.length, "Current service history", '<i class="bi bi-check-circle" aria-hidden="true"></i>']
     ];
 
     const ticketStatuses = ["Open", "Assigned", "In Progress", "Resolved", "Closed"];

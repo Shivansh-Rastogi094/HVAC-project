@@ -12,9 +12,9 @@ window.Pages["duplicates"] = function () {
     return `
 
     <div class="tabs">
-        <a class="tab">✓ Upload</a>
-        <a class="tab">✓ Mapping</a>
-        <a class="tab">✓ Validation</a>
+        <a class="tab"><i class="bi bi-check2" aria-hidden="true"></i> Upload</a>
+        <a class="tab"><i class="bi bi-check2" aria-hidden="true"></i> Mapping</a>
+        <a class="tab"><i class="bi bi-check2" aria-hidden="true"></i> Validation</a>
         <a class="tab active">Duplicate Review</a>
         <a class="tab" href="#" onclick="App.navigate('onboarding'); return false;">Completion</a>
     </div>
@@ -34,7 +34,7 @@ window.Pages["duplicates"] = function () {
 
     <div class="card" style="flex:1; min-width:220px;">
         <div style="display:flex;align-items:center;gap:12px;">
-            <span style="font-size:24px;">📄</span>
+            <span style="font-size:24px;"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
             <div>
                 <h2 style="margin:0;">1250</h2>
                 <small>Total Imported Records</small>
@@ -44,7 +44,7 @@ window.Pages["duplicates"] = function () {
 
     <div class="card" style="flex:1; min-width:220px;">
         <div style="display:flex;align-items:center;gap:12px;">
-            <span style="font-size:24px;">✅</span>
+            <span style="font-size:24px;"><i class="bi bi-check-circle" aria-hidden="true"></i></span>
             <div>
                 <h2 style="margin:0;color:#16a34a;">1220</h2>
                 <small>Valid Records</small>
@@ -54,7 +54,7 @@ window.Pages["duplicates"] = function () {
 
     <div class="card" style="flex:1; min-width:220px;">
         <div style="display:flex;align-items:center;gap:12px;">
-            <span style="font-size:24px;">🔍</span>
+            <span style="font-size:24px;"><i class="bi bi-search" aria-hidden="true"></i></span>
             <div>
                 <h2 style="margin:0;color:#d97706;">
                     ${candidates.length}
@@ -66,7 +66,7 @@ window.Pages["duplicates"] = function () {
 
     <div class="card" style="flex:1; min-width:220px;">
         <div style="display:flex;align-items:center;gap:12px;">
-            <span style="font-size:24px;">⚠️</span>
+            <span style="font-size:24px;"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></span>
             <div>
                 <h2 style="margin:0;color:#dc2626;">10</h2>
                 <small>Validation Errors</small>

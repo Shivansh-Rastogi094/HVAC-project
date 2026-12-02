@@ -12,7 +12,7 @@ window.Pages["asset-detail"] = function () {
         return `
             <div class="card">
                 <h2>Asset Not Found</h2>
-                <a href="#" onclick="App.navigate('assets');return false;">← Back to Assets</a>
+                <a href="#" onclick="App.navigate('assets');return false;"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to Assets</a>
             </div>
         `;
     }
@@ -47,7 +47,7 @@ window.Pages["asset-detail"] = function () {
 
     return `
     <div style="margin-bottom:20px;">
-        <a href="#" onclick="App.navigate('assets');return false;">← Back to Assets</a>
+        <a href="#" onclick="App.navigate('assets');return false;"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to Assets</a>
     </div>
 
     <article class="card">
