@@ -103,7 +103,8 @@
             const query = new URLSearchParams(); if (vendorId) query.set("vendorId", vendorId); if (actingUserId) query.set("actingUserId", actingUserId);
             return request("/coordinators" + (query.toString() ? `?${query}` : ""));
         },
-        imports: () => request("/imports"), duplicates: () => request("/duplicates"), audit: () => request("/audit"), onboarding: () => request("/onboarding"),
+        imports: () => request("/imports"), importsPaged: (page, pageSize) => request(`/imports/paged?page=${page}&pageSize=${pageSize}`),
+        duplicates: () => request("/duplicates"), audit: () => request("/audit"), onboarding: () => request("/onboarding"),
         create: (resource, payload) => request(`/${resource}`, { method: "POST", body: JSON.stringify(payload) }),
         uploadImport: form => request("/imports", { method: "POST", body: form }),
         updateImport: (id, payload) => request(`/imports/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),

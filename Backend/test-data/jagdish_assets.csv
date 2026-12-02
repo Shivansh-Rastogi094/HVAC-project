@@ -1,0 +1,21 @@
+Customer Name,Site Name,Manufacturer,Asset Tag,Category,Model Number,Serial Number,Refrigerant Type,Install Date,Warranty End Date
+Apex Property Group,Lake Street Office,Carrier,APX-RTU-001,Rooftop Unit,50TCQ,CARR-24001,R-410A,2022-04-15,2027-04-15
+Apex Property Group,Lake Street Office,Trane,APX-CH-002,Chiller,CGAM060,TRN-88201,R-134a,2021-06-10,2026-06-10
+Apex Property Group,West Loop Annex,Lennox,APX-RTU-003,Rooftop Unit,LGA120,LEN-77310,R-410A,2023-02-20,2028-02-20
+Greenfield Residence,Main Residence,Daikin,GR-HP-001,Rooftop Unit,DZ20VC,DAI-55021,R-410A,2024-05-01,2029-05-01
+Northstar Medical Center,Main Hospital,York,NSMC-CH-001,Chiller,YVAA,YRK-61008,R-134a,2020-09-12,2025-09-12
+Northstar Medical Center,Main Hospital,Cleaver-Brooks,NSMC-BL-002,Boiler,CB-700,CB-700-991,,2022-11-03,2027-11-03
+Northstar Medical Center,Outpatient Pavilion,Carrier,NSMC-RTU-003,Rooftop Unit,48TC,CARR-24088,R-410A,2023-08-17,2028-08-17
+Riverside Retail Holdings,Commerce Plaza,Heatcraft,RRH-WC-001,Walk-in Cooler/Freezer,WIF-900,HC-77881,R-448A,2021-03-25,2026-03-25
+Riverside Retail Holdings,Commerce Plaza,Copeland,RRH-RR-002,Refrigeration Rack,ZXD-120,CP-12090,R-404A,2022-07-14,2027-07-14
+Maplewood Apartments,East Building,Rheem,MAP-RTU-001,Rooftop Unit,RGEA140,RHM-33881,R-410A,2022-01-11,2027-01-11
+Maplewood Apartments,West Building,Lochinvar,MAP-BL-002,Boiler,FBN-1500,LOC-99012,,2020-10-06,2025-10-06
+Cedar Valley Foods,Production Plant,Trane,CVF-CH-001,Chiller,RTAC-250,TRN-25018,R-134a,2023-04-22,2028-04-22
+Cedar Valley Foods,Production Plant,Bohn,CVF-WC-002,Walk-in Cooler/Freezer,BZT-600,BOH-61029,R-448A,2021-12-01,2026-12-01
+Harborview Hotel,Waterfront Hotel,Carrier,HVH-RTU-001,Rooftop Unit,50XC,CARR-88319,R-410A,2024-02-08,2029-02-08
+Harborview Hotel,Waterfront Hotel,Danfoss,HVH-RR-002,Refrigeration Rack,AK-CC55,DAN-55310,R-448A,2022-05-19,2027-05-19
+Oakridge Family Home,Primary Home,Goodman,OFH-RTU-001,Rooftop Unit,GSXH5,GDM-10551,R-410A,2023-06-30,2028-06-30
+Summit Office Partners,Peachtree Tower,Mitsubishi Electric,SOP-RTU-001,Rooftop Unit,PUZ-HA,MIT-77321,R-410A,2021-08-09,2026-08-09
+Summit Office Partners,Peachtree Tower,A.O. Smith,SOP-BL-002,Boiler,FBX-300,AOS-33119,,2022-10-15,2027-10-15
+Lakeside Cold Storage,Harbor Cold Store,Copeland,LCS-RR-001,Refrigeration Rack,XJ-450,CP-45018,R-448A,2023-01-27,2028-01-27
+Lakeside Cold Storage,Harbor Cold Store,Heatcraft,LCS-WC-002,Walk-in Cooler/Freezer,MOH-1200,HC-12004,R-404A,2020-04-04,2025-04-04

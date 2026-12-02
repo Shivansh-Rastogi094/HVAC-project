@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using HvacConnect.Api.Common;
+using HvacConnect.Api.Models;
 using HvacConnect.Api.Models.Requests;
 using HvacConnect.Api.Models.Responses;
 using HvacConnect.Api.Security;
@@ -42,6 +43,33 @@ public sealed class ImportService(IUnitOfWork uow) : IImportService
                 DuplicateRows = x.DuplicateRows, CreatedAt = x.CreatedAt, VendorName = x.Vendor!.BrandName
             }).ToListAsync();
         return ServiceResult<IReadOnlyList<ImportJobListItemResponse>>.Ok(jobs);
+    }
+
+    /// <summary>Server-paginated job list for the "Recent Ingestion Jobs" table, so the whole history doesn't have to load at once.</summary>
+    public async Task<ServiceResult<PagedResponse<ImportJobListItemResponse>>> ListPagedAsync(ClaimsPrincipal caller, int page, int pageSize)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        var vendorFilter = RolePolicies.VendorFilter(caller);
+        var query = uow.ImportJobs.Include(x => x.Vendor).Where(x => vendorFilter == null || x.VendorId == vendorFilter)
+            .OrderByDescending(x => x.CreatedAt);
+
+        var totalItems = await query.CountAsync();
+        var totalPages = Math.Max(1, (int)Math.Ceiling(totalItems / (double)pageSize));
+        page = Math.Min(page, totalPages);
+
+        var jobs = await query.Skip((page - 1) * pageSize).Take(pageSize).Select(x => new ImportJobListItemResponse
+        {
+            Id = x.Id, JobCode = x.JobCode, EntityType = x.EntityType, Status = x.Status, OriginalFileName = x.OriginalFileName,
+            TotalRows = x.TotalRows, ValidRows = x.ValidRows, WarningRows = x.WarningRows, ErrorRows = x.ErrorRows,
+            DuplicateRows = x.DuplicateRows, CreatedAt = x.CreatedAt, VendorName = x.Vendor!.BrandName
+        }).ToListAsync();
+
+        return ServiceResult<PagedResponse<ImportJobListItemResponse>>.Ok(new PagedResponse<ImportJobListItemResponse>
+        {
+            Items = jobs, Page = page, PageSize = pageSize, TotalItems = totalItems, TotalPages = totalPages
+        });
     }
 
     public async Task<ServiceResult<ImportUploadedResponse>> UploadAsync(ImportUploadRequest form)
@@ -236,8 +264,6 @@ public sealed class ImportService(IUnitOfWork uow) : IImportService
         if (job is null) return ServiceError.NotFound();
         if (!RolePolicies.CanAccessVendor(caller, job.VendorId)) return ServiceError.Forbidden();
         if (job.Status != ImportJobStatus.Validated || job.ErrorRows > 0) return ServiceError.Conflict("Validate the import and resolve all row errors before committing.");
-        if (job.EntityType == "Contracts")
-            return ServiceError.BadRequest("Contract rows can be staged and validated, but contract records are not supported by the current data model.");
 
         var created = 0;
         await using var transaction = await uow.BeginTransactionAsync();
@@ -278,7 +304,7 @@ public sealed class ImportService(IUnitOfWork uow) : IImportService
                     ModelNumber = r.Get("model_number"), SerialNumber = r.Get("serial_number"), RefrigerantType = r.Get("refrigerant_type"),
                     InstallDate = ImportFieldMapping.TryParseDate(r.Get("install_date")) ?? today,
                     WarrantyEndDate = ImportFieldMapping.TryParseDate(r.Get("warranty_end_date")) ?? today.AddYears(1),
-                    SourceVendorId = job.VendorId, LegacyAssetId = r.Get("legacy_asset_id")
+                    SourceVendorId = job.VendorId, LegacyAssetId = r.Optional("legacy_asset_id")
                 });
             }
             row.IsProcessed = true;

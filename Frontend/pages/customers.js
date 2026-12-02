@@ -65,8 +65,13 @@ window.Pages["customers"] = function () {
                     <select class="filter-input" data-column="2" onchange="App.globalSearch()">
                         <option value="">All customer types</option>
                         <option value="Commercial">Commercial</option>
+                        <option value="Residential">Residential</option>
                         <option value="Healthcare">Healthcare</option>
                         <option value="Retail">Retail</option>
+                        <option value="Industrial">Industrial</option>
+                        <option value="Hospitality">Hospitality</option>
+                        <option value="Supermarket">Supermarket</option>
+                        <option value="Other">Other</option>
                     </select>
                 ` : ""}
             </div>

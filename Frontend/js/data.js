@@ -110,15 +110,19 @@ const Store = {
         this.vendors.forEach(v => v.sitesCount = this.locations.filter(s => s.vendorId === v.id).length);
         this.locationHistory = audit.map(a => ({ id: a.id, siteId: locCodeById.get(a.siteLocationId) || a.siteLocationId,
             date: dateText(a.effectiveDate), title: pretty(a.changeType), detail: a.reasonNotes || "Site record updated", type: a.changeType }));
-        this.importJobs = imports.map(j => ({ dbId: j.id, id: j.jobCode, vendor: j.vendorName, entity: pretty(j.entityType), fileName: j.originalFileName || "", uploaded: dateText(j.createdAt), status: pretty(j.status), rows: String(j.totalRows), errors: String(j.errorRows) }));
+        this.importJobs = imports.map(j => ({ dbId: j.id, id: j.jobCode, vendor: j.vendorName, entity: pretty(j.entityType), fileName: j.originalFileName || "", uploaded: dateText(j.createdAt), status: pretty(j.status), rows: String(j.totalRows),
+            errors: String(j.errorRows), totalRows: j.totalRows, validRows: j.validRows, warningRows: j.warningRows, errorRows: j.errorRows, duplicateRows: j.duplicateRows }));
         this.duplicateCandidates = duplicates.map(d => ({ dbId: d.id, id: d.duplicateCode, entityType: pretty(d.entityType), candidateName: d.candidateName,
             existingName: d.existingCustomer, candidateSource: vendorById.get(d.candidateVendorId)?.brandName || "", existingSource: "Canonical customer registry",
-            candidateAccountNo: d.accountNumber || "", existingAccountNo: "", candidateEmail: d.email || "", candidateAddress: d.address || "",
+            candidateAccountNo: d.accountNumber || "", existingEmail: d.existingEmail || "", existingPhone: d.existingPhone || "", existingAddress: d.existingAddress || "",
+            existingAccounts: d.existingAccounts || [], candidateEmail: d.email || "", candidateAddress: d.address || "", candidatePhone: d.phone || "",
             confidenceScore: d.confidenceScore, confidenceLevel: pretty(d.confidenceLevel), matchReason: d.matchReason, importJob: "", status: pretty(d.decision) }));
         this.auditLogs = audit.map(a => ({ dbId: a.id, time: dateText(a.effectiveDate), actor: a.changedByUserId || "System", action: pretty(a.changeType),
             entity: `Location ${locCodeById.get(a.siteLocationId) || a.siteLocationId}`, scope: "Group-wide", outcome: "Success" }));
+        const automaticOnboardingCodes = new Set(["vendor_profile", "imports_staged", "duplicates_resolved", "registry_committed", "quality_95"]);
         this.onboardingChecklists = onboarding.map(c => ({ dbId: c.id, id: c.id, vendorId: vendorById.get(c.vendorId)?.vendorCode || c.vendorCode,
-            phase: c.phase, task: c.taskDescription, completed: c.isCompleted, by: c.completedByUserId || null }));
+            phase: c.phase, task: c.taskDescription, taskCode: c.taskCode, automatic: automaticOnboardingCodes.has(c.taskCode),
+            completed: c.isCompleted, by: c.completedByUserId || null }));
         for (const vendor of this.vendors) {
             const tasks = this.onboardingChecklists.filter(x => x.vendorId === vendor.id);
             vendor.progress = tasks.length ? Math.round(tasks.filter(x => x.completed).length / tasks.length * 100) + "%" : "0%";
@@ -299,6 +303,38 @@ const Store = {
         await HvacApi.decideDuplicate(candidate.dbId, { decision: decisionMap[decision] || "Deferred", notes, userId: user?.id || null });
         await this.loadFromApi();
         return true;
+    },
+
+    /**
+     * Applies the same decision to several duplicate candidates at once.
+     * Runs the API calls one at a time (so one bad id doesn't abort the
+     * rest) and reloads the Store only once at the end, instead of once
+     * per candidate.
+     */
+    async resolveDuplicatesBulk(candidateIds, decision, notes = "") {
+        const user = Auth.getCurrentUser();
+        const decisionMap = { link: "LinkedToCustomer", merge: "LinkedToCustomer", separate: "KeepSeparate", new: "KeepSeparate", skip: "Skipped", defer: "Deferred" };
+        const apiDecision = decisionMap[decision] || "Deferred";
+
+        let succeeded = 0;
+        const failures = [];
+
+        for (const candidateId of candidateIds) {
+            const candidate = this.duplicateCandidates.find(d => d.id === candidateId);
+            if (!candidate?.dbId) {
+                failures.push({ id: candidateId, message: "Not found" });
+                continue;
+            }
+            try {
+                await HvacApi.decideDuplicate(candidate.dbId, { decision: apiDecision, notes, userId: user?.id || null });
+                succeeded++;
+            } catch (error) {
+                failures.push({ id: candidateId, message: error.message || "Could not save this decision." });
+            }
+        }
+
+        if (succeeded > 0) await this.loadFromApi();
+        return { succeeded, failures };
     }};
 
 window.Store = Store;

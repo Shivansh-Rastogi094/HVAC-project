@@ -38,20 +38,51 @@
         signal: abortController.signal
     };
 
+    /*
+     * Which vendor's checklist is currently shown.
+     * Persisted across refreshes within the page session.
+     */
+    let selectedVendorId = null;
+
 
     /* =====================================================
        DATA HELPERS
     ===================================================== */
 
-    function getVendor() {
+    function getAllVendors() {
         if (
             !window.Store ||
             !Array.isArray(window.Store.vendors)
         ) {
+            return [];
+        }
+
+        return window.Store.vendors;
+    }
+
+
+    function getVendor() {
+        const vendors = getAllVendors();
+
+        if (vendors.length === 0) {
             return null;
         }
 
-        return window.Store.vendors[0] || null;
+        const selected = vendors.find(function (vendor) {
+            return vendor.id === selectedVendorId;
+        });
+
+        if (selected) {
+            return selected;
+        }
+
+        /*
+         * Selected vendor is missing (first load, or it was
+         * removed) — fall back to the first vendor and
+         * remember that choice.
+         */
+        selectedVendorId = vendors[0].id;
+        return vendors[0];
     }
 
 
@@ -69,7 +100,18 @@
     }
 
 
+    /**
+     * Tasks for a single phase, scoped to the vendor currently
+     * selected in the dropdown. Without this scoping every
+     * vendor's checklist items would be mixed together.
+     */
     function getPhaseTasks(phaseName) {
+        const vendor = getVendor();
+
+        if (!vendor) {
+            return [];
+        }
+
         return getAllTasks()
             .map(function (task, index) {
                 return {
@@ -78,8 +120,152 @@
                 };
             })
             .filter(function (item) {
-                return item.task.phase === phaseName;
+                return (
+                    item.task.vendorId === vendor.id &&
+                    item.task.phase === phaseName
+                );
             });
+    }
+
+
+    /**
+     * Per-entity import/duplicate status for the given vendor, used to
+     * explain WHY an automatic checklist item (imports_staged,
+     * duplicates_resolved, registry_committed, quality_95) is still
+     * pending — otherwise those items just say "Pending" with no way
+     * to tell what is actually blocking them.
+     */
+    const REQUIRED_IMPORT_TYPES = ["Customers", "Sites", "Assets"];
+    // Sites and Assets are optional — a vendor only has to finish them if they
+    // actually started (matches the backend's RefreshAutomaticMilestonesAsync).
+    const OPTIONAL_IMPORT_TYPES = new Set(["Sites", "Assets"]);
+    const STAGED_STATUSES = new Set(["Mapped", "Validated", "Duplicate Review", "Committed"]);
+
+    function getVendorImportBreakdown(vendor) {
+        const jobs = (
+            window.Store &&
+            Array.isArray(window.Store.importJobs)
+        )
+            ? window.Store.importJobs.filter(function (job) {
+                return job.vendor === vendor.name;
+            })
+            : [];
+
+        const perType = REQUIRED_IMPORT_TYPES.map(function (type) {
+            const latest = jobs
+                .filter(function (job) {
+                    return job.entity === type;
+                })
+                .slice(-1)[0] || null;
+
+            return {
+                type: type,
+                job: latest,
+                staged: Boolean(latest) && STAGED_STATUSES.has(latest.status),
+                committed: Boolean(latest) && latest.status === "Committed",
+                skippedOptional: !latest && OPTIONAL_IMPORT_TYPES.has(type)
+            };
+        });
+
+        const pendingDuplicates = (
+            window.Store &&
+            Array.isArray(window.Store.duplicateCandidates)
+        )
+            ? window.Store.duplicateCandidates.filter(function (candidate) {
+                return (
+                    candidate.candidateSource === vendor.name &&
+                    candidate.status === "Pending Review"
+                );
+            }).length
+            : 0;
+
+        return { perType: perType, pendingDuplicates: pendingDuplicates };
+    }
+
+
+    function renderAutomaticTaskDetail(task, vendor) {
+        if (!task.automatic || task.taskCode === "vendor_profile") {
+            return "";
+        }
+
+        const breakdown = getVendorImportBreakdown(vendor);
+
+        const typeChipsHtml = breakdown.perType
+            .map(function (entry) {
+                const label = entry.committed
+                    ? "Committed"
+                    : entry.staged
+                        ? "Staged, not committed"
+                        : entry.job
+                            ? entry.job.status
+                            : entry.skippedOptional
+                                ? "Not imported (optional)"
+                                : "Not started";
+
+                const color = entry.committed
+                    ? "#15803d"
+                    : entry.staged
+                        ? "#b45309"
+                        : entry.skippedOptional
+                            ? "#64748b"
+                            : "#b91c1c";
+
+                const background = entry.committed
+                    ? "#f0fdf4"
+                    : entry.staged
+                        ? "#fffbeb"
+                        : entry.skippedOptional
+                            ? "#f1f5f9"
+                            : "#fef2f2";
+
+                return `
+                    <span
+                        style="
+                            display: inline-flex;
+                            align-items: center;
+                            gap: 4px;
+                            padding: 2px 8px;
+                            margin: 2px 6px 2px 0;
+                            border-radius: 999px;
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: ${color};
+                            background: ${background};
+                        "
+                    >
+                        ${escapeHtml(entry.type)}: ${escapeHtml(label)}
+                    </span>
+                `;
+            })
+            .join("");
+
+        const duplicatesHtml = task.taskCode !== "quality_95"
+            ? `
+                <span
+                    style="
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        padding: 2px 8px;
+                        margin: 2px 6px 2px 0;
+                        border-radius: 999px;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: ${breakdown.pendingDuplicates > 0 ? "#b91c1c" : "#15803d"};
+                        background: ${breakdown.pendingDuplicates > 0 ? "#fef2f2" : "#f0fdf4"};
+                    "
+                >
+                    ${breakdown.pendingDuplicates} duplicate(s) pending review
+                </span>
+            `
+            : "";
+
+        return `
+            <div style="margin-top: 6px;">
+                ${typeChipsHtml}
+                ${duplicatesHtml}
+            </div>
+        `;
     }
 
 
@@ -501,6 +687,87 @@
     }
 
 
+    /**
+     * Prompt for the approved cutover date before completing the
+     * "cutover_approval" Phase 2 milestone — the backend rejects that
+     * milestone without a date, so this collects one in a proper
+     * modal instead of a browser alert/prompt.
+     */
+    function openCutoverDateModal(taskIndex) {
+        const today = new Date()
+            .toISOString()
+            .slice(0, 10);
+
+        openOnboardingModal(`
+            <div class="onboarding-modal-header">
+                <div>
+                    <h3>
+                        Record Cutover Date
+                    </h3>
+
+                    <p>
+                        Enter the approved cutover date to
+                        complete this milestone.
+                    </p>
+                </div>
+
+                <button
+                    id="close-onboarding-modal"
+                    class="modal-close-button"
+                    type="button"
+                    aria-label="Close"
+                >
+                    &times;
+                </button>
+            </div>
+
+            <div class="onboarding-modal-body">
+                <div class="field">
+                    <label for="cutoverDateInput">
+                        Cutover Date
+                    </label>
+
+                    <input
+                        id="cutoverDateInput"
+                        type="date"
+                        value="${escapeHtml(today)}"
+                    >
+
+                    <small
+                        style="
+                            display: block;
+                            margin-top: 6px;
+                            color: #64748b;
+                        "
+                    >
+                        Defaults to today — adjust it to the
+                        actual approved date if different.
+                    </small>
+                </div>
+            </div>
+
+            <div class="onboarding-modal-actions">
+                <button
+                    id="cancel-cutover-date"
+                    class="btn"
+                    type="button"
+                >
+                    Cancel
+                </button>
+
+                <button
+                    id="confirm-cutover-date"
+                    class="btn primary"
+                    type="button"
+                    data-task-index="${taskIndex}"
+                >
+                    Approve
+                </button>
+            </div>
+        `);
+    }
+
+
     async function approvePhase1Cutover() {
         const vendor = getVendor();
 
@@ -540,29 +807,18 @@
             return;
         }
 
-        /*
-         * Set every Phase 2 property so the page does
-         * not depend on only one state field.
-         */
-        vendor.phase =
-            "Phase 2 Cutover Planning";
-
-        vendor.status = "Phase 2";
-        vendor.progress = "0%";
-
-        vendor.phase1Approved = true;
-
-        vendor.phase1ApprovedAt =
-            new Date().toISOString();
-
-        vendor.phase2Approved = false;
-        vendor.fullyUnified = false;
-
         try {
-            await HvacApi.updateVendor(vendor.dbId, { status: null, onboardingPhase: "Phase2_Planning", cutoverDate: null });
+            await HvacApi.approveOnboardingPhase1(
+                vendor.dbId,
+                Auth.getCurrentUser()?.id
+            );
             await Store.loadFromApi();
         } catch (error) {
+            closeOnboardingModal();
+
             showToast(error.message || "Could not approve cutover", "error");
+
+            refreshOnboardingPage();
             return;
         }
 
@@ -585,7 +841,8 @@
 
     async function updatePhase2Task(
         taskIndex,
-        completed
+        completed,
+        cutoverDate
     ) {
         const vendor = getVendor();
         const tasks = getAllTasks();
@@ -637,6 +894,20 @@
             return;
         }
 
+        if (
+            task.taskCode === "cutover_approval" &&
+            completed &&
+            !cutoverDate
+        ) {
+            showToast(
+                "A cutover date is required to approve this milestone",
+                "error"
+            );
+
+            refreshOnboardingPage();
+            return;
+        }
+
         task.completed = Boolean(completed);
 
         if (task.completed) {
@@ -650,10 +921,11 @@
         }
 
         try {
-            await HvacApi.updateOnboarding(task.dbId, { isCompleted: task.completed, completedByUserId: Auth.getCurrentUser()?.id || null });
+            await HvacApi.updateOnboarding(task.dbId, { isCompleted: task.completed, completedByUserId: Auth.getCurrentUser()?.id || null, cutoverDate: cutoverDate });
             await Store.loadFromApi();
         } catch (error) {
             showToast(error.message || "Could not update checklist item", "error");
+            refreshOnboardingPage();
             return;
         }
 
@@ -756,31 +1028,16 @@
             return;
         }
 
-        /*
-         * Set every final-state property.
-         */
-        vendor.phase = "Fully Unified";
-
-        vendor.status =
-            "Fully Unified Vendor";
-
-        vendor.progress = "100%";
-
-        vendor.phase1Approved = true;
-        vendor.phase2Approved = true;
-        vendor.fullyUnified = true;
-
-        vendor.phase2ApprovedAt =
-            new Date().toISOString();
-
-        vendor.fullyUnifiedAt =
-            new Date().toISOString();
-
         try {
-            await HvacApi.updateVendor(vendor.dbId, { status: "Active", onboardingPhase: "Completed", cutoverDate: null });
+            await HvacApi.completeOnboarding(
+                vendor.dbId,
+                Auth.getCurrentUser()?.id
+            );
             await Store.loadFromApi();
         } catch (error) {
             showToast(error.message || "Could not complete cutover", "error");
+
+            refreshOnboardingPage();
             return;
         }
 
@@ -838,6 +1095,50 @@
             }
 
 
+            const confirmCutoverDateButton =
+                target.closest(
+                    "#confirm-cutover-date"
+                );
+
+            if (confirmCutoverDateButton) {
+                event.preventDefault();
+
+                const taskIndex = Number(
+                    confirmCutoverDateButton.dataset
+                        .taskIndex
+                );
+
+                const dateInput =
+                    document.getElementById(
+                        "cutoverDateInput"
+                    );
+
+                const cutoverDate =
+                    dateInput ? dateInput.value : "";
+
+                if (!cutoverDate) {
+                    showToast(
+                        "Select a cutover date",
+                        "error"
+                    );
+
+                    return;
+                }
+
+                closeOnboardingModal();
+
+                if (Number.isInteger(taskIndex)) {
+                    updatePhase2Task(
+                        taskIndex,
+                        true,
+                        cutoverDate
+                    );
+                }
+
+                return;
+            }
+
+
             const completePhase2Button =
                 target.closest(
                     "#complete-phase-two-button"
@@ -874,7 +1175,8 @@
                 target.closest(
                     [
                         "#close-onboarding-modal",
-                        "#cancel-cutover-approval"
+                        "#cancel-cutover-approval",
+                        "#cancel-cutover-date"
                     ].join(",")
                 );
 
@@ -904,6 +1206,15 @@
         "change",
         function (event) {
             const target = event.target;
+
+            if (
+                target instanceof HTMLSelectElement &&
+                target.matches("#onboarding-vendor-select")
+            ) {
+                selectedVendorId = target.value;
+                refreshOnboardingPage();
+                return;
+            }
 
             if (
                 !(
@@ -944,12 +1255,28 @@
                     target.dataset.taskIndex
                 );
 
-                if (Number.isInteger(taskIndex)) {
-                    updatePhase2Task(
-                        taskIndex,
-                        target.checked
-                    );
+                if (!Number.isInteger(taskIndex)) {
+                    return;
                 }
+
+                const task = getAllTasks()[taskIndex];
+
+                if (
+                    target.checked &&
+                    task &&
+                    task.taskCode === "cutover_approval"
+                ) {
+                    // Hold off on checking the box until the
+                    // date is confirmed in the modal.
+                    target.checked = false;
+                    openCutoverDateModal(taskIndex);
+                    return;
+                }
+
+                updatePhase2Task(
+                    taskIndex,
+                    target.checked
+                );
             }
         },
         listenerOptions
@@ -1075,6 +1402,7 @@
                                 : "";
 
                         const disabled =
+                            task.automatic ||
                             vendorIsPhase2 ||
                             vendorIsFullyUnified
                                 ? "disabled"
@@ -1092,7 +1420,14 @@
                                       task.by ||
                                       "Current User"
                                   )
-                                : "Pending sign-off";
+                                : task.automatic
+                                    ? "Updated automatically — see breakdown below"
+                                    : "Pending sign-off";
+
+                        const automaticDetailHtml =
+                            !task.completed
+                                ? renderAutomaticTaskDetail(task, vendor)
+                                : "";
 
                         return `
                             <label class="check-row">
@@ -1116,6 +1451,8 @@
                                     >
                                         ${statusText}
                                     </small>
+
+                                    ${automaticDetailHtml}
                                 </span>
                             </label>
                         `;
@@ -1149,6 +1486,7 @@
                                 : "";
 
                         const disabled =
+                            task.automatic ||
                             vendorIsFullyUnified
                                 ? "disabled"
                                 : "";
@@ -1165,7 +1503,14 @@
                                       task.by ||
                                       "Current User"
                                   )
-                                : "Pending milestone";
+                                : task.automatic
+                                    ? "Updated automatically — see breakdown below"
+                                    : "Pending milestone";
+
+                        const automaticDetailHtml =
+                            !task.completed
+                                ? renderAutomaticTaskDetail(task, vendor)
+                                : "";
 
                         return `
                             <label class="check-row">
@@ -1189,6 +1534,8 @@
                                     >
                                         ${statusText}
                                     </small>
+
+                                    ${automaticDetailHtml}
                                 </span>
                             </label>
                         `;
@@ -1306,6 +1653,44 @@
                 </button>
             `;
         }
+
+
+        /* =============================================
+           VENDOR SELECTOR
+        ============================================= */
+
+        function vendorSelectLabel(optionVendor) {
+            const optionStatus =
+                isFullyUnified(optionVendor)
+                    ? "Fully Unified"
+                    : isPhase2Active(optionVendor)
+                        ? "Phase 2"
+                        : "Phase 1";
+
+            return (
+                optionVendor.name +
+                " — " + optionVendor.id +
+                " · " + optionStatus +
+                " (" + (optionVendor.progress || "0%") + ")"
+            );
+        }
+
+        const vendorOptionsHtml = getAllVendors()
+            .map(function (optionVendor) {
+                return `
+                    <option
+                        value="${escapeHtml(optionVendor.id)}"
+                        ${
+                            optionVendor.id === vendor.id
+                                ? "selected"
+                                : ""
+                        }
+                    >
+                        ${escapeHtml(vendorSelectLabel(optionVendor))}
+                    </option>
+                `;
+            })
+            .join("");
 
 
         /* =============================================
@@ -1445,6 +1830,70 @@
                         opacity: 0.5;
                     }
 
+                    .onboarding-vendor-picker {
+                        margin-bottom: 20px;
+                        padding-bottom: 18px;
+                        border-bottom: 1px solid #e2e8f0;
+                    }
+
+                    .onboarding-vendor-picker label {
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        margin-bottom: 8px;
+                        color: #475569;
+                        font-size: 12px;
+                        font-weight: 700;
+                        text-transform: uppercase;
+                        letter-spacing: 0.04em;
+                    }
+
+                    .onboarding-vendor-picker-field {
+                        position: relative;
+                        max-width: 440px;
+                    }
+
+                    .onboarding-vendor-picker-field select {
+                        width: 100%;
+                        appearance: none;
+                        -webkit-appearance: none;
+                        padding: 11px 38px 11px 14px;
+                        border: 1.5px solid #cbd5e1;
+                        border-radius: 8px;
+                        background: #f8fafc;
+                        color: #0f172a;
+                        font-size: 14px;
+                        font-weight: 600;
+                        line-height: 1.3;
+                        cursor: pointer;
+                        transition:
+                            border-color 0.15s ease,
+                            box-shadow 0.15s ease,
+                            background 0.15s ease;
+                    }
+
+                    .onboarding-vendor-picker-field select:hover {
+                        border-color: #94a3b8;
+                        background: #ffffff;
+                    }
+
+                    .onboarding-vendor-picker-field select:focus {
+                        outline: none;
+                        border-color: #2563eb;
+                        background: #ffffff;
+                        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+                    }
+
+                    .onboarding-vendor-picker-caret {
+                        position: absolute;
+                        top: 50%;
+                        right: 14px;
+                        transform: translateY(-50%);
+                        color: #64748b;
+                        font-size: 13px;
+                        pointer-events: none;
+                    }
+
                     @media (max-width: 640px) {
                         .onboarding-modal-actions {
                             flex-direction: column;
@@ -1500,6 +1949,24 @@
                     class="card"
                     style="margin-bottom: 20px;"
                 >
+                    <div class="onboarding-vendor-picker">
+                        <label for="onboarding-vendor-select">
+                            <i class="bi bi-building" aria-hidden="true"></i>
+                            Select vendor
+                        </label>
+
+                        <div class="onboarding-vendor-picker-field">
+                            <select id="onboarding-vendor-select">
+                                ${vendorOptionsHtml}
+                            </select>
+
+                            <i
+                                class="bi bi-chevron-down onboarding-vendor-picker-caret"
+                                aria-hidden="true"
+                            ></i>
+                        </div>
+                    </div>
+
                     <div class="card-title">
                         <div>
                             <h2>

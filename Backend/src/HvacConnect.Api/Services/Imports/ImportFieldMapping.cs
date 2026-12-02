@@ -44,8 +44,19 @@ public static class ImportFieldMapping
     {
         if (string.IsNullOrWhiteSpace(input)) return "";
         var normalized = Normalize(input);
+
+        // Exact key matches first, across every field, before falling back to fuzzy
+        // alias-text matching. Without this, a key whose alias list happens to contain
+        // another key's exact name (e.g. "billing_address" listing the bare word
+        // "address" as one of its synonyms) would silently steal an unambiguous match —
+        // which is exactly what was mapping every Sites "Address" column into
+        // billing_address instead of address, failing every row's required-field check.
         foreach (var item in Aliases)
-            if (Normalize(item.Key) == normalized || item.Value.Any(a => Normalize(a) == normalized)) return item.Key;
+            if (Normalize(item.Key) == normalized) return item.Key;
+
+        foreach (var item in Aliases)
+            if (item.Value.Any(a => Normalize(a) == normalized)) return item.Key;
+
         return normalized;
     }
 

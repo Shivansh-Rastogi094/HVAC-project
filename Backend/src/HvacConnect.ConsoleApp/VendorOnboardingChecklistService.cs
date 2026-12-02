@@ -152,20 +152,35 @@ public static class VendorOnboardingChecklistService
             .ThenBy(job => job.Id)
             .ToListAsync();
 
-        var requiredTypes = new[] { "Customers", "Sites", "Assets" };
-        var latestJobs = requiredTypes.Select(type => jobs
-            .Where(job => job.EntityType.Equals(type, StringComparison.OrdinalIgnoreCase))
-            .LastOrDefault()).ToList();
-        bool allTypesStaged = latestJobs.All(job => job != null && !string.IsNullOrWhiteSpace(job.MappingConfigJson));
+        // Customers is mandatory; Sites and Assets are optional — a vendor that never
+        // imports them at all should not be blocked on Phase 1. Once a vendor DOES start
+        // importing a type, though, that import still has to be finished (staged/committed)
+        // like before — optional only means "skip entirely", not "half-finish and ignore".
+        var optionalTypes = new[] { "Sites", "Assets" };
+        var latestJobByType = new[] { "Customers" }.Concat(optionalTypes)
+            .ToDictionary(type => type, type => jobs
+                .Where(job => job.EntityType.Equals(type, StringComparison.OrdinalIgnoreCase))
+                .LastOrDefault());
+        var applicableJobs = latestJobByType
+            .Where(entry => entry.Key == "Customers" || entry.Value != null)
+            .Select(entry => entry.Value)
+            .ToList();
+        // "Staged" really means "this import got past the raw upload" — Mapped,
+        // Validated, DuplicateReview or Committed all qualify. MappingConfigJson
+        // presence used to be the signal here, but it's optional: a user can run
+        // validation directly without ever clicking "Save Mapping Template", and
+        // the backend still auto-infers columns and commits successfully — that
+        // was leaving genuinely-finished imports stuck looking unstaged.
+        bool allTypesStaged = applicableJobs.All(job => job != null && job.Status != ImportJobStatus.Uploaded);
 
         var vendorJobIds = jobs.Select(job => job.Id).ToArray();
         bool hasPendingDuplicates = vendorJobIds.Length > 0 && await db.DuplicateCandidates
             .AnyAsync(candidate => vendorJobIds.Contains(candidate.ImportJobId) && candidate.Decision == DuplicateDecision.PendingReview);
 
-        bool allTypesCommitted = allTypesStaged && latestJobs.All(job => job!.Status == ImportJobStatus.Committed);
+        bool allTypesCommitted = allTypesStaged && applicableJobs.All(job => job!.Status == ImportJobStatus.Committed);
         bool noPendingDuplicates = !hasPendingDuplicates;
-        var totalRows = latestJobs.Where(job => job != null).Sum(job => job!.TotalRows);
-        var validRows = latestJobs.Where(job => job != null).Sum(job => job!.ValidRows);
+        var totalRows = applicableJobs.Where(job => job != null).Sum(job => job!.TotalRows);
+        var validRows = applicableJobs.Where(job => job != null).Sum(job => job!.ValidRows);
         bool qualityPassed = allTypesCommitted && totalRows > 0 && (double)validRows / totalRows >= 0.95;
 
         await SetAutoCompletionAsync(db, vendorId, "imports_staged", allTypesStaged, actorUserId);

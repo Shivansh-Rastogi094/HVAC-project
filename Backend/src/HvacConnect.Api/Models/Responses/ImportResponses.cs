@@ -58,14 +58,20 @@ public sealed record DuplicateCandidateResponse
 {
     public int Id { get; init; }
     public string DuplicateCode { get; init; } = "";
+    public string EntityType { get; init; } = "";
     public string CandidateName { get; init; } = "";
     public string? AccountNumber { get; init; }
     public string? Email { get; init; }
     public string? Phone { get; init; }
+    public string? Address { get; init; }
     public short ConfidenceScore { get; init; }
     public DuplicateConfidenceLevel ConfidenceLevel { get; init; }
     public string MatchReason { get; init; } = "";
     public string ExistingCustomer { get; init; } = "";
+    public string? ExistingEmail { get; init; }
+    public string? ExistingPhone { get; init; }
+    public string? ExistingAddress { get; init; }
+    public IReadOnlyList<string> ExistingAccounts { get; init; } = [];
     public DuplicateDecision Decision { get; init; }
 }
 

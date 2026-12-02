@@ -17,6 +17,93 @@ window.ImportWizardState = window.ImportWizardState || {
 };
 
 /**
+ * Server-side pagination state for the "Recent Ingestion Jobs" table.
+ * This is deliberately separate from Store.importJobs (which still loads
+ * every job, unpaginated, for pages like Onboarding/Duplicates that need
+ * the full history) — only this table's own listing is paged over the
+ * wire via GET /api/imports/paged.
+ */
+window.ImportJobsPager = window.ImportJobsPager || {
+    page: 1,
+    pageSize: 5,
+    rows: [],
+    totalItems: 0,
+    totalPages: 1,
+    loaded: false,
+    loading: false
+};
+
+/**
+ * Converts a raw /api/imports/paged row into the same display shape
+ * Store.importJobs already uses (see Store.loadFromApi in data.js), so
+ * the rest of this file's job-row logic doesn't need two code paths.
+ */
+function mapImportJobForDisplay(job) {
+    var pretty = function (value) {
+        return String(value || "")
+            .replace(/([a-z])([A-Z])/g, "$1 $2")
+            .replaceAll("_", " ");
+    };
+
+    var dateText = function (value) {
+        return value ? new Date(value).toLocaleString() : "";
+    };
+
+    return {
+        dbId: job.id,
+        id: job.jobCode,
+        vendor: job.vendorName,
+        entity: pretty(job.entityType),
+        fileName: job.originalFileName || "",
+        uploaded: dateText(job.createdAt),
+        status: pretty(job.status),
+        rows: String(job.totalRows),
+        errors: String(job.errorRows),
+        totalRows: job.totalRows,
+        validRows: job.validRows,
+        warningRows: job.warningRows,
+        errorRows: job.errorRows,
+        duplicateRows: job.duplicateRows
+    };
+}
+
+/**
+ * Fetches one page of ingestion jobs from the server and re-renders the
+ * imports page once it lands (if the user is still on it).
+ */
+async function loadImportJobsPage(page) {
+    var pager = window.ImportJobsPager;
+
+    pager.loading = true;
+
+    try {
+        var result = await HvacApi.importsPaged(page, pager.pageSize);
+
+        pager.rows = (result.items || []).map(mapImportJobForDisplay);
+        pager.page = result.page || page;
+        pager.pageSize = result.pageSize || pager.pageSize;
+        pager.totalItems = result.totalItems || 0;
+        pager.totalPages = result.totalPages || 1;
+        pager.loaded = true;
+    } catch (error) {
+        showImportMessage(
+            error.message || "Could not load ingestion jobs.",
+            "error"
+        );
+    } finally {
+        pager.loading = false;
+
+        if (
+            location.hash.replace(/^#/, "") === "imports" &&
+            window.Router &&
+            typeof window.Router.loadCurrentPage === "function"
+        ) {
+            window.Router.loadCurrentPage();
+        }
+    }
+}
+
+/**
  * Escape dynamic values before inserting them into HTML.
  */
 function escapeImportHtml(value) {
@@ -354,6 +441,34 @@ function renderImportBadge(text, className) {
 }
 
 /**
+ * Action buttons shown next to each row in the "Recent Ingestion Jobs"
+ * table. Every job gets an Insights button so its row/error/duplicate
+ * breakdown is visible without re-running the wizard. A job that is
+ * already Validated with no row errors also gets a Commit button,
+ * so a staged job can be committed straight from this list instead
+ * of only from the in-memory wizard flow (which loses its state on
+ * refresh or navigation).
+ */
+/**
+ * Single row action: opens the Job Insights modal, whose own footer
+ * already carries Commit / Re-validate / Resolve Duplicates, shown only
+ * when the job's current state actually allows that action.
+ */
+function renderImportJobActions(job) {
+    return `
+        <button
+            type="button"
+            class="btn"
+            style="padding: 4px 10px; font-size: 12px;"
+            onclick="ImportWizardActions.showInsights(${job.dbId})"
+        >
+            <i class="bi bi-bar-chart-line" aria-hidden="true"></i>
+            Actions
+        </button>
+    `;
+}
+
+/**
  * Shared top tabs.
  */
 function getImportTabs(pendingDuplicateCount) {
@@ -398,9 +513,13 @@ window.Pages["imports"] = function () {
         ? store.vendors
         : [];
 
-    var importJobs = Array.isArray(store.importJobs)
-        ? store.importJobs
-        : [];
+    var jobsPager = window.ImportJobsPager;
+
+    if (!jobsPager.loaded && !jobsPager.loading) {
+        loadImportJobsPage(jobsPager.page);
+    }
+
+    var importJobs = jobsPager.rows;
 
     var duplicateCandidates = Array.isArray(
         store.duplicateCandidates
@@ -471,7 +590,9 @@ window.Pages["imports"] = function () {
                 renderImportBadge(
                     job.status,
                     "blue"
-                )
+                ),
+
+                renderImportJobActions(job)
             ];
         }
     );
@@ -599,18 +720,6 @@ window.Pages["imports"] = function () {
                                 HVAC Equipment Catalogue
                             </option>
 
-                            <option
-                                value="Contracts"
-                                ${
-                                    window.ImportWizardState.entity ===
-                                    "Contracts"
-                                        ? "selected"
-                                        : ""
-                                }
-                            >
-                                Service Agreements &amp;
-                                Coverage Dates
-                            </option>
                         </select>
                     </div>
 
@@ -703,21 +812,79 @@ window.Pages["imports"] = function () {
                 </div>
 
                 ${
-                    renderImportTable(
-                        [
-                            "Job ID",
-                            "Vendor",
-                            "Uploaded",
-                            "Total Rows",
-                            "Status"
-                        ],
-                        recentJobRows
-                    )
+                    jobsPager.loading && !jobsPager.loaded
+                        ? `
+                            <div class="callout info">
+                                Loading ingestion jobs&hellip;
+                            </div>
+                        `
+                        : recentJobRows.length === 0
+                            ? `
+                                <div class="callout info">
+                                    No ingestion jobs yet.
+                                </div>
+                            `
+                            : renderImportTable(
+                                [
+                                    "Job ID",
+                                    "Vendor",
+                                    "Uploaded",
+                                    "Total Rows",
+                                    "Status",
+                                    "Actions"
+                                ],
+                                recentJobRows
+                            )
                 }
+
+                ${renderImportJobsPagination(jobsPager)}
             </article>
         </div>
     `;
 };
+
+/**
+ * Prev / page-count / Next controls for the server-paginated jobs table.
+ */
+function renderImportJobsPagination(pager) {
+    if (!pager.loaded || pager.totalItems === 0) {
+        return "";
+    }
+
+    var startItem = (pager.page - 1) * pager.pageSize + 1;
+    var endItem = Math.min(pager.page * pager.pageSize, pager.totalItems);
+
+    return `
+        <nav
+            class="pagination"
+            aria-label="Ingestion jobs pagination"
+            style="margin-top: 12px;"
+        >
+            <button
+                class="btn small"
+                type="button"
+                ${pager.page <= 1 ? "disabled" : ""}
+                onclick="ImportWizardActions.goToJobsPage(${pager.page - 1})"
+            >
+                Previous
+            </button>
+
+            <span aria-live="polite">
+                Page ${pager.page} of ${pager.totalPages}
+                (${startItem}-${endItem} of ${pager.totalItems})
+            </span>
+
+            <button
+                class="btn small"
+                type="button"
+                ${pager.page >= pager.totalPages ? "disabled" : ""}
+                onclick="ImportWizardActions.goToJobsPage(${pager.page + 1})"
+            >
+                Next
+            </button>
+        </nav>
+    `;
+}
 
 /**
  * Stage 2:
@@ -740,17 +907,24 @@ window.Pages["columnMapping"] = function () {
             }
         ).length;
 
+    // These values must match the backend's own canonical field names
+    // (HvacConnect.Api.Services.Imports.ImportFieldMapping's Aliases keys
+    // and ValidateXRowAsync's required-field names) exactly. They used to
+    // be a separate made-up camelCase vocabulary that the backend had to
+    // reverse-engineer through fuzzy alias matching — which silently
+    // mapped Sites' "Address" into billing_address instead of address,
+    // failing every row. Sending the real names outright removes that
+    // whole translation step for anything chosen through this dropdown.
     var canonicalFields = {
-        Customers: [["customerName", "Customer Name"], ["localAccountNumber", "Local Account Number"], ["primaryContactEmail", "Contact Email"], ["primaryContactPhone", "Contact Phone"], ["billingAddress", "Billing Address"]],
-        Locations: [["siteName", "Site Name"], ["addressLine", "Address"], ["city", "City"], ["state", "State"], ["postalCode", "Postal Code"], ["customerName", "Customer Name"]],
-        Assets: [["assetTag", "Asset Tag"], ["category", "Category"], ["manufacturer", "Manufacturer"], ["modelNumber", "Model"], ["serialNumber", "Serial Number"], ["siteCode", "Site Code"]],
-        Contracts: [["contractNumber", "Contract Number"], ["customerName", "Customer Name"], ["startDate", "Start Date"], ["endDate", "End Date"]]
+        Customers: [["customer_name", "Customer Name"], ["customer_type", "Customer Type"], ["email", "Contact Email"], ["phone", "Contact Phone"], ["contact_name", "Contact Name"], ["billing_address", "Billing Address"], ["account_number", "Account Number"]],
+        Locations: [["customer_name", "Customer Name"], ["site_name", "Site Name"], ["address", "Address"], ["city", "City"], ["state", "State"], ["postal_code", "Postal Code"], ["contact_name", "Site Contact Name"], ["contact_phone", "Site Contact Phone"]],
+        Assets: [["customer_name", "Customer Name"], ["site_name", "Site Name"], ["manufacturer", "Manufacturer"], ["asset_tag", "Asset Tag"], ["category", "Category"], ["model_number", "Model"], ["serial_number", "Serial Number"], ["refrigerant_type", "Refrigerant Type"], ["install_date", "Install Date"], ["warranty_end_date", "Warranty End Date"], ["legacy_asset_id", "Legacy Asset ID"]]
     }[window.ImportWizardState.entity] || [];
     var mappingRows = (window.ImportWizardState.headers || []).map(function (header) {
         var normalized = header.toLowerCase().replace(/[^a-z]/g, "");
         var inferred = canonicalFields.find(function (field) {
-            var key = field[0].toLowerCase();
-            return normalized.includes(key.replace(/([a-z])([A-Z])/g, "$1$2").toLowerCase()) ||
+            var key = field[0].toLowerCase().replace(/[^a-z]/g, "");
+            return normalized.includes(key) ||
                 normalized.includes(field[1].toLowerCase().replace(/[^a-z]/g, ""));
         });
         var selected = window.ImportWizardState.mapping?.[header] || inferred?.[0] || "";
@@ -1056,6 +1230,21 @@ window.Pages["previewValidation"] = function () {
  */
 window.ImportWizardActions = {
     /**
+     * Navigate the "Recent Ingestion Jobs" table to a different page by
+     * re-fetching it from the server.
+     */
+    goToJobsPage: function (page) {
+        var pager = window.ImportJobsPager;
+
+        if (page < 1 || page > pager.totalPages || page === pager.page) {
+            return;
+        }
+
+        pager.loaded = false;
+        loadImportJobsPage(page);
+    },
+
+    /**
      * Remove error styling after the user changes a field.
      */
     clearFieldError: function (field) {
@@ -1347,6 +1536,11 @@ window.ImportWizardActions = {
         window.ImportWizardState.headers = uploaded.headers || [];
         window.ImportWizardState.sample = uploaded.sample || {};
 
+        // A new job was just created — make sure the jobs table re-fetches
+        // page 1 (where the newest job will sort to) next time it's shown.
+        window.ImportJobsPager.loaded = false;
+        window.ImportJobsPager.page = 1;
+
         showImportMessage(
             '"' + selectedFile.name + '" was parsed and staged as ' + uploaded.jobCode + '. Opening column mapping.',
             "success"
@@ -1429,6 +1623,231 @@ window.ImportWizardActions = {
             window.setTimeout(function () { navigateImportPage("imports"); }, 900);
         } catch (error) {
             showImportMessage(error.message || "Could not commit this import.", "error");
+        }
+    },
+
+    /**
+     * Commit a job directly from the "Recent Ingestion Jobs" list,
+     * without depending on the in-memory wizard state.
+     */
+    commitFromList: async function (jobId) {
+        try {
+            const result = await HvacApi.commitImport(jobId);
+            await Store.loadFromApi();
+            App.showToast(
+                result.recordsCreated + " records committed from " + result.jobCode + ".",
+                "success"
+            );
+            // The jobs table is paginated over its own request, separate from
+            // Store.importJobs — force it to re-fetch the current page so the
+            // row's new status shows immediately instead of a stale cache.
+            window.ImportJobsPager.loaded = false;
+            Router.loadCurrentPage();
+        } catch (error) {
+            App.showToast(error.message || "Could not commit this import.", "error");
+        }
+    },
+
+    /**
+     * Show a breakdown of one import job: row counts, validation
+     * outcome, and what (if anything) is blocking it from being
+     * committed.
+     */
+    showInsights: function (jobId) {
+        const job = (Store.importJobs || []).find(function (j) {
+            return j.dbId === jobId;
+        });
+
+        const modal = document.getElementById("modalContainer");
+
+        if (!job || !modal) {
+            return;
+        }
+
+        const stat = function (label, value, color) {
+            return `
+                <div style="text-align: center; padding: 10px 6px;">
+                    <div style="font-size: 20px; font-weight: 700; color: ${color || "#0f172a"};">
+                        ${escapeImportHtml(value)}
+                    </div>
+                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
+                        ${escapeImportHtml(label)}
+                    </div>
+                </div>
+            `;
+        };
+
+        const canCommit =
+            job.status === "Validated" &&
+            Number(job.errorRows) === 0;
+
+        let guidanceHtml = "";
+
+        if (job.status === "Committed") {
+            guidanceHtml = `
+                <div class="callout success" style="margin-top: 14px;">
+                    This job has already been committed to the registry.
+                </div>
+            `;
+        } else if (canCommit) {
+            guidanceHtml = `
+                <div class="callout success" style="margin-top: 14px;">
+                    Validated with no row errors. Ready to commit.
+                </div>
+            `;
+        } else if (job.status === "Duplicate Review") {
+            guidanceHtml = `
+                <div class="callout warning" style="margin-top: 14px;">
+                    ${job.duplicateRows || 0} duplicate candidate(s) are still pending review.
+                    Resolve them in the Duplicate Review Queue before this job can be committed.
+                </div>
+            `;
+        } else if (Number(job.errorRows) > 0) {
+            guidanceHtml = `
+                <div class="callout warning" style="margin-top: 14px;">
+                    ${job.errorRows} row(s) failed validation. If the source data or mapping
+                    needs fixing, re-open the Import &amp; Mapping Wizard for this vendor and
+                    entity and re-upload. If a validation rule itself was recently corrected,
+                    use "Re-validate" below to re-check these same rows in place, without
+                    re-uploading.
+                </div>
+            `;
+        } else {
+            guidanceHtml = `
+                <div class="callout info" style="margin-top: 14px;">
+                    This job is still staged (${escapeImportHtml(job.status)}). Save a column
+                    mapping and run validation in the Import &amp; Mapping Wizard before it can
+                    be committed.
+                </div>
+            `;
+        }
+
+        modal.innerHTML = `
+            <div class="modal-overlay">
+                <div class="modal">
+                    <div class="modal-header">
+                        <h2>${escapeImportHtml(job.id)} — Job Insights</h2>
+                        <button class="close-btn" onclick="App.closeModal()">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
+                    </div>
+
+                    <div class="modal-body">
+                        <div class="form-grid">
+                            <div class="field">
+                                <label>Vendor</label>
+                                <div>${escapeImportHtml(job.vendor)}</div>
+                            </div>
+
+                            <div class="field">
+                                <label>Entity</label>
+                                <div>${escapeImportHtml(job.entity)}</div>
+                            </div>
+
+                            <div class="field">
+                                <label>Source File</label>
+                                <div>${escapeImportHtml(job.fileName || "Not recorded")}</div>
+                            </div>
+
+                            <div class="field">
+                                <label>Uploaded</label>
+                                <div>${escapeImportHtml(job.uploaded)}</div>
+                            </div>
+                        </div>
+
+                        <div
+                            style="
+                                display: grid;
+                                grid-template-columns: repeat(5, 1fr);
+                                gap: 4px;
+                                margin-top: 16px;
+                                padding: 8px;
+                                border: 1px solid #e2e8f0;
+                                border-radius: 8px;
+                                background: #f8fafc;
+                            "
+                        >
+                            ${stat("Total", job.totalRows ?? job.rows, "#0f172a")}
+                            ${stat("Valid", job.validRows ?? "—", "#15803d")}
+                            ${stat("Warnings", job.warningRows ?? "—", "#b45309")}
+                            ${stat("Errors", job.errorRows ?? job.errors, Number(job.errorRows) > 0 ? "#b91c1c" : "#15803d")}
+                            ${stat("Duplicates", job.duplicateRows ?? "—", Number(job.duplicateRows) > 0 ? "#b91c1c" : "#15803d")}
+                        </div>
+
+                        ${guidanceHtml}
+                    </div>
+
+                    <div class="modal-footer">
+                        <button class="btn" onclick="App.closeModal()">Close</button>
+                        ${
+                            canCommit
+                                ? `
+                                    <button
+                                        class="btn primary"
+                                        onclick="App.closeModal(); ImportWizardActions.commitFromList(${job.dbId})"
+                                    >
+                                        Commit Now
+                                    </button>
+                                `
+                                : ""
+                        }
+                        ${
+                            job.status === "Duplicate Review"
+                                ? `
+                                    <button
+                                        class="btn primary"
+                                        onclick="App.closeModal(); App.navigate('duplicates')"
+                                    >
+                                        Resolve Duplicates
+                                    </button>
+                                `
+                                : ""
+                        }
+                        ${
+                            job.status === "Mapped" && Number(job.errorRows) > 0
+                                ? `
+                                    <button
+                                        class="btn primary"
+                                        onclick="App.closeModal(); ImportWizardActions.revalidate(${job.dbId})"
+                                    >
+                                        Re-validate
+                                    </button>
+                                `
+                                : ""
+                        }
+                    </div>
+                </div>
+            </div>
+        `;
+
+        modal.style.display = "flex";
+    },
+
+    /**
+     * Re-run validation on an already-staged job in place. This calls the
+     * same PATCH {status: "Validated"} endpoint the wizard's "Run Field
+     * Validation" button uses, but keyed by job id instead of the
+     * in-memory wizard state — so it still works after a page reload, or
+     * when a validation rule was fixed after the job was first staged.
+     */
+    revalidate: async function (jobId) {
+        try {
+            const result = await HvacApi.updateImport(jobId, { status: "Validated" });
+            await Store.loadFromApi();
+
+            const errorCount = result.errorRows || 0;
+
+            App.showToast(
+                errorCount > 0
+                    ? errorCount + " row(s) still fail validation."
+                    : "Validation passed. This job is ready to commit.",
+                errorCount > 0 ? "error" : "success"
+            );
+
+            window.ImportJobsPager.loaded = false;
+            Router.loadCurrentPage();
+        } catch (error) {
+            App.showToast(error.message || "Could not re-validate this import.", "error");
         }
     }
 };

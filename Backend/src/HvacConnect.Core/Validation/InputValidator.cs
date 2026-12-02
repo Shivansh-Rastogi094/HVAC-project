@@ -152,9 +152,21 @@ public static class InputValidator
 
     public static (bool isValid, string errorMessage) ValidatePhone(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value) ||
-            !Regex.IsMatch(value, @"^\+?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}$", RegexOptions.CultureInvariant))
-            return (false, "Enter a 10-digit phone number, for example 555-123-4567 or (555) 123-4567.");
+        const string message = "Enter a 10-digit phone number, for example 555-123-4567, (555) 123-4567, or +1-555-123-4567.";
+        if (string.IsNullOrWhiteSpace(value)) return (false, message);
+
+        // The old regex required the optional "+" to be followed immediately by the
+        // area code, so any number with an actual country code (+1, +91, ...) before
+        // the area code was rejected outright. Strip formatting instead and just check
+        // the digit count: a bare 10-digit local number, optionally preceded by a 1-3
+        // digit country code.
+        var hasLeadingPlus = value.TrimStart().StartsWith('+');
+        var digitsOnly = Regex.Replace(value, @"[^0-9]", "");
+        var digitCount = digitsOnly.Length;
+        var isValidLength = hasLeadingPlus ? digitCount is >= 11 and <= 13 : digitCount == 10;
+
+        if (!isValidLength || !Regex.IsMatch(value, @"^\+?[0-9()][0-9() .-]*[0-9]$", RegexOptions.CultureInvariant))
+            return (false, message);
 
         return (true, string.Empty);
     }

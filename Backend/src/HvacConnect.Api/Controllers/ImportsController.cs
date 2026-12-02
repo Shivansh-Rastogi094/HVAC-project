@@ -1,3 +1,4 @@
+using HvacConnect.Api.Models;
 using HvacConnect.Api.Models.Requests;
 using HvacConnect.Api.Models.Responses;
 using HvacConnect.Api.Security;
@@ -15,6 +16,12 @@ public sealed class ImportsController(IImportService imports) : ApiControllerBas
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<ImportJobListItemResponse>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List() => ToActionResult(await imports.ListAsync(User));
+
+    /// <summary>Server-paginated job list, for pages that only need to show one page of ingestion history at a time.</summary>
+    [HttpGet("paged")]
+    [ProducesResponseType<PagedResponse<ImportJobListItemResponse>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListPaged([FromQuery] int page = 1, [FromQuery] int pageSize = 5) =>
+        ToActionResult(await imports.ListPagedAsync(User, page, pageSize));
 
     /// <summary>Uploads a CSV/XLSX file (max 10 MB) and stages its rows as a new import job.</summary>
     [HttpPost]

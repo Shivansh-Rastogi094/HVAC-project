@@ -35,6 +35,7 @@ public enum CustomerStatus
 public enum CustomerType
 {
     Commercial,
+    Residential,
     Retail,
     Industrial,
     Healthcare,
