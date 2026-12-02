@@ -94,7 +94,7 @@ window.Pages["assets"] = function() {
                             <b>Location:</b> ${a.locationName}
                         </div>
                         <div style="font-size: 11px; color: #64748b;">
-                            <b>Warranty Until:</b> ${a.warrantyEnd}
+                            <b>Warranty:</b> ${a.warrantyState}${a.warrantyEnd ? ` · until ${a.warrantyEnd}` : ""}
                         </div>
                     </div>
 

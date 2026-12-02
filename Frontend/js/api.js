@@ -115,6 +115,7 @@
         updateTicketStatus: (id, payload) => request(`/tickets/${id}/status`, { method: "POST", body: JSON.stringify(payload) }),
         technicianSuggestions: (id, actingUserId) => request(`/tickets/${id}/technician-suggestions?actingUserId=${encodeURIComponent(actingUserId)}`),
         technicianSchedule: (id, actingUserId) => request(`/technicians/${id}/schedule?actingUserId=${encodeURIComponent(actingUserId)}`),
+        updateTechnicianAvailability: (id, payload) => request(`/technicians/${id}/availability`, { method: "PATCH", body: JSON.stringify(payload) }),
         claimTicket: (id, coordinatorId) => request(`/tickets/${id}/claim`, { method: "POST", body: JSON.stringify({ coordinatorId }) }),
         takeoverTicket: (id, coordinatorId, reason) => request(`/tickets/${id}/takeover`, { method: "POST", body: JSON.stringify({ coordinatorId, reason }) }),
         createVendorAdmin: (vendorId, payload) => request(`/vendors/${vendorId}/admins`, { method: "POST", body: JSON.stringify(payload) }),

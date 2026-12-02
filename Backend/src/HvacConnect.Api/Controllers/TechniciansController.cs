@@ -21,6 +21,11 @@ public sealed class TechniciansController(IStaffService staff) : ApiControllerBa
     [ProducesResponseType<StaffResponse>(StatusCodes.Status201Created)]
     public async Task<IActionResult> Create(TechnicianCreateRequest request) => ToActionResult(await staff.CreateTechnicianAsync(request));
 
+    [HttpPatch("{id:int}/availability")]
+    [ProducesResponseType<TechnicianAvailabilityResponse>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateAvailability(int id, TechnicianAvailabilityRequest request) =>
+        ToActionResult(await staff.UpdateAvailabilityAsync(id, request));
+
     /// <summary>A technician's open jobs, ordered by resolution deadline.</summary>
     [HttpGet("{id:int}/schedule")]
     [ProducesResponseType<TechnicianScheduleResponse>(StatusCodes.Status200OK)]

@@ -72,10 +72,13 @@ const Store = {
             assetCount: 0, status: s.isActive ? "Active" : "Inactive" }));
         const locCodeById = new Map(this.locations.map(s => [s.dbId, s.id]));
         const assetCategoryLabel = category => category ? (({ RooftopUnit: "Rooftop Unit", WalkInCoolerFreezer: "Walk-in Cooler/Freezer", RefrigerationRack: "Refrigeration Rack" })[category] || pretty(category)) : "";
+        const today = new Date().toISOString().slice(0, 10);
         this.assets = assets.map(a => ({ dbId: a.id, id: a.assetTag, category: assetCategoryLabel(a.category),
             categoryCode: a.assetTag.split("-")[0], manufacturer: a.manufacturer, model: a.modelNumber || "", serial: a.serialNumber || "",
             siteId: locCodeById.get(a.siteLocationId) || "", locationName: a.locationName, refrigerant: a.refrigerantType || "",
-            installDate: a.installDate || "", warrantyEnd: a.warrantyEndDate || "", status: pretty(a.status) }));
+            installDate: a.installDate || "", warrantyEnd: a.warrantyEndDate || "",
+            warrantyState: a.warrantyState || (a.warrantyEndDate ? (a.warrantyEndDate < today ? "Expired" : "Active") : "Unknown"),
+            status: pretty(a.status) }));
         this.technicians = technicians.map(t => ({ dbId: t.id, id: t.employeeCode || `USER-${t.id}`, name: `${t.firstName} ${t.lastName}`.trim(), email: t.email,
             vendorId: vendorById.get(t.vendorId)?.vendorCode || "", vendorName: t.vendorName || "", specialization: t.specialisation || "",
             activeTickets: 0, status: t.isActive ? "Active" : "Inactive", availability: pretty(t.availabilityStatus), phone: t.phoneNumber || "" }));
@@ -211,6 +214,13 @@ const Store = {
         await this.loadFromApi();
     },
 
+    async updateTechnicianAvailability(technicianId, availability) {
+        const actor = Auth.getCurrentUser();
+        if (!actor?.id) throw new Error("Sign in before changing technician availability.");
+        await HvacApi.updateTechnicianAvailability(technicianId, { actingUserId: actor.id, availability });
+        await this.loadFromApi();
+    },
+
     async createTicket(input) {
         const asset = this.assets.find(x => x.id === input.assetId);
         if (!asset) throw new Error("Select an asset from the registry.");
@@ -273,23 +283,24 @@ const Store = {
         return this.tickets[0] || null;
     },
 
-    async updateTicketStatus(ticketId, newStatus, message = "", workNotes = "") {
+    async updateTicketStatus(ticketId, newStatus, message = "", workNotes = "", options = {}) {
         const ticket = this.tickets.find(t => t.id === ticketId);
         if (!ticket?.dbId) return null;
         const statuses = { "In Progress": "InProgress" };
         const actor = Auth.getCurrentUser();
         await HvacApi.updateTicketStatus(ticket.dbId, { actingUserId: actor?.id, status: statuses[newStatus] || newStatus,
-            resolutionNotes: workNotes || (newStatus === "Resolved" ? ticket.resolutionNotes : null) });
-        if (message) await this.addTicketComment(ticketId, message, false);
+            resolutionNotes: workNotes || (newStatus === "Resolved" ? ticket.resolutionNotes : null),
+            resolutionReviewed: Boolean(options.resolutionReviewed), adminOverrideReason: options.adminOverrideReason || null });
+        if (message) await this.addTicketComment(ticketId, message, false, "WorkNote");
         await this.loadFromApi();
         return this.tickets.find(t => t.id === ticketId) || null;
     },
 
-    async addTicketComment(ticketId, text, isInternal = false) {
+    async addTicketComment(ticketId, text, isInternal = false, commentType = "UserComment") {
         const user = Auth.getCurrentUser();
         const record = this.tickets.find(t => t.id === ticketId);
         if (!record?.dbId || !user?.id) throw new Error("Ticket could not be found.");
-        const saved = await HvacApi.addComment(record.dbId, { authorUserId: user.id, commentText: text, isInternalOnly: isInternal });
+        const saved = await HvacApi.addComment(record.dbId, { authorUserId: user.id, commentText: text, isInternalOnly: isInternal, commentType });
         const comment = { id: saved.id, ticketId, author: user.name, role: user.role, time: new Date(saved.createdAt).toLocaleString(), text, isInternal };
         this.ticketComments.push(comment);
         return comment;

@@ -7,7 +7,7 @@ namespace HvacConnect.Api.Services;
 /// <summary>
 /// Limits registry lists to the records the acting user may see.
 /// End users see only their own company; technicians see only what their assigned tickets touch;
-/// Super Admins, Vendor Admins and Service Coordinators keep the full lists.
+/// Super Admins and Service Coordinators keep the full lists; Vendor Admins see vendor-owned and ticket-linked records.
 /// </summary>
 public static class DataScope
 {
@@ -31,6 +31,10 @@ public static class DataScope
         UserRole.EndUser => uow.SiteLocations.Where(s => s.CanonicalCustomerId == actor.CustomerId),
         UserRole.Technician => uow.SiteLocations.Where(s =>
             uow.ServiceTickets.Any(t => t.AssignedTechnicianId == actor.Id && t.SiteLocationId == s.Id)),
+        UserRole.VendorAdmin when actor.VendorId.HasValue => uow.SiteLocations.Where(s =>
+            s.PrimaryVendorId == actor.VendorId.Value ||
+            uow.ServiceTickets.Any(t => t.SiteLocationId == s.Id && t.VendorId == actor.VendorId.Value)),
+        UserRole.VendorAdmin => uow.SiteLocations.Where(_ => false),
         _ => uow.SiteLocations
     };
 
@@ -39,6 +43,11 @@ public static class DataScope
         UserRole.EndUser => uow.AssetEquipment.Where(a => a.SiteLocation!.CanonicalCustomerId == actor.CustomerId),
         UserRole.Technician => uow.AssetEquipment.Where(a =>
             uow.ServiceTickets.Any(t => t.AssignedTechnicianId == actor.Id && t.AssetEquipmentId == a.Id)),
+        UserRole.VendorAdmin when actor.VendorId.HasValue => uow.AssetEquipment.Where(a =>
+            a.SourceVendorId == actor.VendorId.Value ||
+            a.SiteLocation!.PrimaryVendorId == actor.VendorId.Value ||
+            uow.ServiceTickets.Any(t => t.AssetEquipmentId == a.Id && t.VendorId == actor.VendorId.Value)),
+        UserRole.VendorAdmin => uow.AssetEquipment.Where(_ => false),
         _ => uow.AssetEquipment
     };
 }

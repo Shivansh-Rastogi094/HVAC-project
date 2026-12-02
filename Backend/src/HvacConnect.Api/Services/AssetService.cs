@@ -25,13 +25,18 @@ public sealed class AssetService(IUnitOfWork uow) : IAssetService
             LocationName = x.SiteLocation!.SiteName, CustomerName = x.SiteLocation.Customer!.CustomerName,
             InstallDate = x.InstallDate, WarrantyEndDate = x.WarrantyEndDate
         }).ToListAsync();
-        return ServiceResult<IReadOnlyList<AssetListItemResponse>>.Ok(assets);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        return ServiceResult<IReadOnlyList<AssetListItemResponse>>.Ok(assets.Select(asset => asset with
+        {
+            WarrantyState = asset.WarrantyEndDate is null ? "Unknown" : asset.WarrantyEndDate < today ? "Expired" : "Active"
+        }).ToList());
     }
 
     public async Task<ServiceResult<AssetCreatedResponse>> CreateAsync(AssetCreateRequest x)
     {
         var actor = await uow.Users.GetActiveAsync(x.ActingUserId);
         if (actor is null) return ServiceError.Unauthorized();
+        if (actor.Role == UserRole.VendorAdmin && !actor.VendorId.HasValue) return ServiceError.Forbidden();
         var site = await uow.SiteLocations.FirstOrDefaultAsync(s => s.Id == x.SiteLocationId && s.IsActive);
         if (site is null || actor.Role == UserRole.EndUser && actor.CustomerId != site.CanonicalCustomerId ||
             actor.Role is UserRole.VendorAdmin or UserRole.ServiceCoordinator && actor.VendorId.HasValue && site.PrimaryVendorId != actor.VendorId)
@@ -49,12 +54,11 @@ public sealed class AssetService(IUnitOfWork uow) : IAssetService
                 a.SerialNumber != null && a.SerialNumber.ToLower() == serialNumber.ToLower()))
             return ServiceError.Conflict("A unit with this serial number is already registered.");
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var asset = new AssetEquipment
         {
             AssetTag = $"TMP-{Guid.NewGuid():N}"[..30], SiteLocationId = x.SiteLocationId, Category = x.Category, Manufacturer = x.Manufacturer.Trim(),
             ModelNumber = x.ModelNumber, SerialNumber = serialNumber, RefrigerantType = x.RefrigerantType,
-            InstallDate = x.InstallDate ?? today, WarrantyEndDate = x.WarrantyEndDate ?? today.AddYears(1),
+            InstallDate = x.InstallDate, WarrantyEndDate = x.WarrantyEndDate,
             SourceVendorId = actor.Role == UserRole.VendorAdmin ? actor.VendorId : null, Status = x.Status ?? AssetStatus.Active
         };
         await using var transaction = await uow.BeginTransactionAsync();
@@ -80,6 +84,7 @@ public sealed class AssetService(IUnitOfWork uow) : IAssetService
             Id = asset.Id, AssetTag = asset.AssetTag, Category = asset.Category, Manufacturer = asset.Manufacturer, ModelNumber = asset.ModelNumber,
             SerialNumber = asset.SerialNumber, RefrigerantType = asset.RefrigerantType, Status = asset.Status, SiteLocationId = asset.SiteLocationId,
             LocationName = site.SiteName, InstallDate = asset.InstallDate, WarrantyEndDate = asset.WarrantyEndDate,
+            WarrantyState = asset.WarrantyEndDate is null ? "Unknown" : asset.WarrantyEndDate < DateOnly.FromDateTime(DateTime.UtcNow) ? "Expired" : "Active",
             SourceVendorId = asset.SourceVendorId, CreatedAt = asset.CreatedAt
         });
     }

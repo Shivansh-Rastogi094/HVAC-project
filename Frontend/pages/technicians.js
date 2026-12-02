@@ -6,8 +6,16 @@ window.Pages = window.Pages || {};
 let technicianPageRows = [];
 let technicianPagination = null;
 let technicianPaginationReady = false;
+let technicianPaginationSource = null;
 function getTechnicianPagination() {
+    if (technicianPagination && technicianPaginationSource !== Store.technicians) {
+        technicianPaginationSource = Store.technicians;
+        technicianPaginationReady = false;
+        technicianPagination.setData(Store.technicians);
+        technicianPaginationReady = true;
+    }
     if (!technicianPagination) {
+        technicianPaginationSource = Store.technicians;
         technicianPagination = App.createPagination(
             Store.technicians,
             4,
@@ -72,6 +80,7 @@ function getCoordinatorPagination() {
 
 window.Pages["technicians"] = function() {
     const canViewCoordinatorRoster = ["superadmin", "vendoradmin"].includes(Auth.getCurrentUser()?.roleKey);
+    const canManageAvailability = ["superadmin", "vendoradmin"].includes(Auth.getCurrentUser()?.roleKey);
     if (canViewCoordinatorRoster) getCoordinatorPagination();
     getTechnicianPagination();
     const rows = technicianPageRows.map(t => [
@@ -84,6 +93,12 @@ window.Pages["technicians"] = function() {
         </span>`,
         t.phone,
         UI.badge(t.status),
+        UI.badge(t.availability),
+        canManageAvailability ? `<select aria-label="Availability for ${t.name}" onchange="App.setTechnicianAvailability(${t.dbId}, this.value)">
+            <option value="Available" ${t.availability === "Available" ? "selected" : ""}>Available</option>
+            <option value="OffDuty" ${t.availability === "Off Duty" ? "selected" : ""}>Off Duty</option>
+            ${t.availability === "On Job" ? `<option value="OnJob" selected>On Job</option>` : ""}
+        </select>` : "",
         `<button class="btn small" onclick="openTechnicianDetail('${t.id}')">
             View Schedule
         </button>`
@@ -117,6 +132,8 @@ window.Pages["technicians"] = function() {
                     "Active Workload",
                     "Contact Phone",
                     "Status",
+                    "Availability",
+                    ...(canManageAvailability ? ["Manage Availability"] : []),
                     "Actions"
                 ],
                 rows

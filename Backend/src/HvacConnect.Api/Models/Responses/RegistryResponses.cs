@@ -103,6 +103,7 @@ public sealed record AssetListItemResponse
     public string CustomerName { get; init; } = "";
     public DateOnly? InstallDate { get; init; }
     public DateOnly? WarrantyEndDate { get; init; }
+    public string WarrantyState { get; init; } = "Unknown";
 }
 
 public sealed record AssetCreatedResponse
@@ -119,6 +120,7 @@ public sealed record AssetCreatedResponse
     public string LocationName { get; init; } = "";
     public DateOnly? InstallDate { get; init; }
     public DateOnly? WarrantyEndDate { get; init; }
+    public string WarrantyState { get; init; } = "Unknown";
     public int? SourceVendorId { get; init; }
     public DateTime CreatedAt { get; init; }
 }

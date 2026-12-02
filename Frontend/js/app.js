@@ -158,11 +158,11 @@ window.App = (function () {
                 </select>
               </div>
               <div class="form-group">
-                <label for="installDate">Install Date *</label>
+                <label for="installDate">Install Date (optional)</label>
                 <input type="date" id="installDate" min="1980-01-01" max="${today}">
               </div>
               <div class="form-group">
-                <label for="warrantyEnd">Warranty End Date *</label>
+                <label for="warrantyEnd">Warranty End Date (optional)</label>
                 <input type="date" id="warrantyEnd">
               </div>
               <div class="form-group">
@@ -193,7 +193,6 @@ window.App = (function () {
 
     const { rules, first } = FormValidator;
     const existingSerials = new Set(Store.assets.map(a => (a.serial || "").toUpperCase()).filter(Boolean));
-    const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
     const pattern = (value, regex, message) => regex.test(value) ? "" : message;
 
     assetFormValidator = FormValidator.attach({
@@ -218,7 +217,7 @@ window.App = (function () {
       refrigerant: { validate: value => rules.required("Refrigerant", value) },
       installDate: {
         validate: value => {
-          if (!value) return "Install date is required.";
+          if (!value) return "";
           const date = new Date(value);
           if (date > new Date()) return "Install date cannot be in the future.";
           if (date < new Date("1980-01-01")) return "Install date must be on or after 1 Jan 1980.";
@@ -228,9 +227,8 @@ window.App = (function () {
       warrantyEnd: {
         watch: ['installDate'],
         validate: (value, all) => {
-          if (!value) return "Warranty end date is required.";
+          if (!value) return "";
           const date = new Date(value);
-          if (date <= todayDate) return "Warranty end date must be a future date.";
           if (all.installDate && date <= new Date(all.installDate)) return "Warranty end date must be after the install date.";
           return "";
         }
@@ -667,6 +665,10 @@ function openRepairHistory(assetId) {
                                     ${formatServiceDate(asset.warrantyEnd)}
                                 </strong>
                             </div>
+                            <div>
+                                <small>Warranty State</small>
+                                <strong>${asset.warrantyState}</strong>
+                            </div>
 
                         </div>
 
@@ -859,8 +861,9 @@ async function saveResolution(ticketId) {
 
 
   // Mandatory validation
-  if (remarks.length === 0) {
+  if (remarks.length < 5 || remarks.length > 5000) {
       errorElement.style.display = 'block';
+      errorElement.textContent = 'Resolution notes must be between 5 and 5000 characters.';
       remarksElement.style.border = '1px solid #ef4444';
       remarksElement.focus();
       return;
@@ -1357,14 +1360,25 @@ async function saveResolution(ticketId) {
   async function handleAddComment(ticketId) {
     const text = document.getElementById("newCommentText")?.value.trim();
     const internal = Boolean(document.getElementById("commentInternalCheck")?.checked);
+    const commentType = document.getElementById("commentTypeSelect")?.value || "UserComment";
     if (!text) { showToast("Enter a comment before posting.", "error"); return; }
     try {
-      await Store.addTicketComment(ticketId, text, internal);
+      await Store.addTicketComment(ticketId, text, internal, commentType);
       await Store.loadFromApi();
       Router.loadCurrentPage();
     } catch (error) {
       showToast(error.message || "Could not post comment.", "error");
     }
+  }
+
+  async function setTechnicianAvailability(technicianId, availability) {
+    try {
+      await Store.updateTechnicianAvailability(technicianId, availability);
+      showToast(`Availability changed to ${availability === "OffDuty" ? "Off Duty" : "Available"}.`, "success");
+    } catch (error) {
+      showToast(error.message || "Could not change availability.", "error");
+    }
+    Router.loadCurrentPage();
   }
 
   function openAssetDetail(assetId) {
@@ -1399,6 +1413,7 @@ return {
     handleSaveStatusUpdate,
     startTicketWork,
     handleAddComment,
+    setTechnicianAvailability,
     openResolveModal,
     openTicketDetail,
     openAssetDetail,
